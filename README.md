@@ -1,4 +1,4 @@
-# MatCraft (or VinylForge)
+# Shear Studio
 
 A free, open-source, local-first vector design and cutting-mat layout studio. Built as a fast, offline-capable alternative to Cricut Design Space—no subscriptions, cloud lock-in, or forced updates.
 
@@ -17,7 +17,7 @@ A free, open-source, local-first vector design and cutting-mat layout studio. Bu
 
 ## Getting Started
 ```bash
-git clone [https://github.com/YOUR_USERNAME/YOUR_REPO_NAME.git](https://github.com/YOUR_USERNAME/YOUR_REPO_NAME.git)
-cd YOUR_REPO_NAME
+git clone https://github.com/ohgeeceee/shearstudio/
+cd shearstudio
 npm install
 npm run dev
