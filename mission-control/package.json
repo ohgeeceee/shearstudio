@@ -1,0 +1,14 @@
+{
+  "name": "shear-mission-control",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Local control plane for the Shear Studio kanban, workers, verify gate, and merge/release queues.",
+  "license": "GPL-3.0-or-later",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "start": "node server.mjs"
+  }
+}

@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>Shear Mission Control</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">✂</div>
+          <div class="brand-text">
+            <strong>SHEAR</strong>
+            <span>MISSION CONTROL</span>
+          </div>
+        </div>
+
+        <div class="repo-pill" id="repoPill" title="Repository">
+          <span class="status-dot" id="repoDot"></span>
+          <span id="repoText">connecting…</span>
+        </div>
+
+        <div class="topbar-right">
+          <div class="conn" id="conn" title="Connection status">
+            <span class="conn-dot" id="connDot"></span>
+            <span id="connText">connecting</span>
+          </div>
+          <button class="btn ghost" id="refreshBtn" type="button" title="Refresh now">Refresh</button>
+          <button class="btn ghost" id="dispatchBtn" type="button" title="Dispatch ready kanban tasks">Dispatch</button>
+          <button class="btn primary" id="quickVerifyBtn" type="button" title="Run the full verification gate">Run gate</button>
+        </div>
+      </header>
+
+      <nav class="tabs" id="tabs" aria-label="Sections">
+        <button class="tab active" type="button" data-tab="overview">Overview</button>
+        <button class="tab" type="button" data-tab="board">Board</button>
+        <button class="tab" type="button" data-tab="agents">Agents</button>
+        <button class="tab" type="button" data-tab="verify">Verify</button>
+        <button class="tab" type="button" data-tab="review">Review</button>
+        <button class="tab" type="button" data-tab="release">Release</button>
+      </nav>
+
+      <main id="view" class="view"></main>
+    </div>
+
+    <div id="drawerBackdrop" class="backdrop"></div>
+    <aside id="drawer" class="drawer" aria-hidden="true" aria-label="Task details">
+      <div id="drawerContent" class="drawer-content"></div>
+    </aside>
+
+    <div id="modalBackdrop" class="backdrop"></div>
+    <div id="modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <div id="modalContent" class="modal-content"></div>
+    </div>
+
+    <div id="toasts" class="toasts" aria-live="polite"></div>
+
+    <script src="/app.js" type="module"></script>
+  </body>
+</html>
