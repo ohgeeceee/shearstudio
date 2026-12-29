@@ -1,0 +1,83 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Verify, Build & Publish Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run full verification gate
+        run: |
+          npm run typecheck
+          npm run lint
+          npm run test:run
+          npm run build
+
+      - name: Package dist artifact
+        run: |
+          TAG_NAME="${GITHUB_REF_NAME}"
+          zip -r "shear-studio-${TAG_NAME}.zip" dist/
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: shear-studio-${{ github.ref_name }}.zip
+          generate_release_notes: true
+          draft: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
+
+      - name: Notify Discord
+        if: always()
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          if [ -z "$DISCORD_WEBHOOK_URL" ]; then
+            echo "DISCORD_WEBHOOK_URL is not set; skipping notification."
+            exit 0
+          fi
+
+          if [ "$JOB_STATUS" = "success" ]; then
+            COLOR=3066993   # green
+            EMOJI="🚀"
+          else
+            COLOR=15158332  # red
+            EMOJI="❌"
+          fi
+
+          RELEASE_URL="${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ github.ref_name }}"
+
+          jq -n \
+            --arg title "$EMOJI Shear Studio Release: ${{ github.ref_name }} ($JOB_STATUS)" \
+            --arg desc "**Tag:** \`${{ github.ref_name }}\`\n**Triggered by:** ${{ github.actor }}\n[View Release]($RELEASE_URL)" \
+            --argjson color "$COLOR" \
+            '{
+              embeds: [{
+                title: $title,
+                description: $desc,
+                color: $color
+              }]
+            }' | curl -sS -H "Content-Type: application/json" -d @- "$DISCORD_WEBHOOK_URL"
