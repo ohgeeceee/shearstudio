@@ -123,7 +123,7 @@ describe('Geometry Alignment & Distribution', () => {
     expect(distributed[2].y).toBe(8);
   });
 
-  it('returns unchanged objects if fewer than 2 items distributed', () => {
+  it('returns unchanged objects if fewer than 3 items distributed', () => {
     const o1 = createMockObject('1', 5, 5, 1, 1);
     expect(distributeObjects([o1], 'horizontal')).toEqual([o1]);
   });

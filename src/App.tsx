@@ -42,6 +42,7 @@ export const App: React.FC = () => {
   const clearSelection = useShearStore((state) => state.clearSelection);
 
   const mat = MAT_PRESETS[project.matPreset];
+  const matScale = Math.min(40, 500 / mat.widthIn, 500 / mat.heightIn);
 
   const handleAddRect = () => {
     addObject({
@@ -257,8 +258,8 @@ export const App: React.FC = () => {
                 : 'bg-white border-neutral-300'
             }`}
             style={{
-              width: `${Math.min(500, mat.widthIn * 40)}px`,
-              height: `${Math.min(500, mat.heightIn * 40)}px`,
+              width: `${mat.widthIn * matScale}px`,
+              height: `${mat.heightIn * matScale}px`,
             }}
             onClick={(e) => e.stopPropagation()}
           >
@@ -423,7 +424,7 @@ export const App: React.FC = () => {
               }
               title="Zoom Out"
               aria-label="Zoom Out"
-              className="hover:text-white"
+              className={isDark ? 'hover:text-white' : 'hover:text-neutral-900'}
             >
               <ZoomOut className="w-3.5 h-3.5" />
             </button>
@@ -434,7 +435,7 @@ export const App: React.FC = () => {
               }
               title="Zoom In"
               aria-label="Zoom In"
-              className="hover:text-white"
+              className={isDark ? 'hover:text-white' : 'hover:text-neutral-900'}
             >
               <ZoomIn className="w-3.5 h-3.5" />
             </button>
@@ -442,7 +443,7 @@ export const App: React.FC = () => {
               onClick={() => setViewport({ zoom: 1, panX: 0, panY: 0 })}
               title="Reset View"
               aria-label="Reset View"
-              className="hover:text-white ml-1"
+              className={`ml-1 ${isDark ? 'hover:text-white' : 'hover:text-neutral-900'}`}
             >
               <Maximize2 className="w-3 h-3" />
             </button>
