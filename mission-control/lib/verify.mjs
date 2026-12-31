@@ -18,6 +18,7 @@ const RUNS_DIR = path.join(RUNTIME_DIR, 'runs');
 const LOGS_DIR = path.join(RUNTIME_DIR, 'logs');
 const LOCK_FILE = path.join(RUNTIME_DIR, 'verify.lock');
 const LATEST_FILE = path.join(RUNTIME_DIR, 'latest-verify.json');
+const LOCK_TTL_MS = 30 * 60 * 1000;
 
 ensureDirs();
 
@@ -44,8 +45,15 @@ function isAlive(pid) {
 
 export function acquireLock(kind, cwd) {
   const existing = readJson(LOCK_FILE, null);
-  if (existing && isAlive(existing.pid) && Date.now() - Number(existing.startedAt) < 6 * 60 * 60 * 1000) {
-    return { ok: false, existing };
+  if (existing && isAlive(existing.pid)) {
+    const age = Date.now() - Number(existing.startedAt || 0);
+    if (age < LOCK_TTL_MS) return { ok: false, existing };
+    return {
+      ok: false,
+      existing,
+      error:
+        'A live verification run has been active for over 30 minutes. Inspect runtime/verify.lock before forcing it clear.',
+    };
   }
   const lock = { pid: process.pid, kind, cwd, startedAt: Date.now() };
   writeJsonAtomic(LOCK_FILE, lock);
@@ -78,6 +86,27 @@ function branchInfo(cwd) {
     child.on('close', (code) => resolve(code === 0 ? stdout.trim() : null));
     child.on('error', () => resolve(null));
   });
+}
+
+function gitOutput(cwd, args) {
+  return new Promise((resolve) => {
+    const child = spawn('git', args, { cwd, windowsHide: true });
+    let stdout = '';
+    child.stdout.on('data', (d) => (stdout += d));
+    child.on('close', (code) => resolve(code === 0 ? stdout : null));
+    child.on('error', () => resolve(null));
+  });
+}
+
+async function isDirty(cwd) {
+  const output = await gitOutput(cwd, ['status', '--porcelain']);
+  return output !== null && output.trim().length > 0;
+}
+
+function writeCheckLog(runDir, checkId, text) {
+  const logFile = path.join(runDir, `${checkId}.log`);
+  fs.writeFileSync(logFile, text, 'utf8');
+  return logFile;
 }
 
 function execute({ cwd, command, args = [], label, runDir, checkId, timeout = 600_000, shell = false }) {
@@ -177,6 +206,7 @@ async function executeRun(run, repoDir, { install = false } = {}) {
         runDir: path.join(RUNS_DIR, run.id),
         checkId: 'install',
         timeout: 1_800_000,
+        shell: process.platform === 'win32',
       });
       run.checks.push(result);
       if (result.status !== 'passed') run.error = result.tail || 'npm install failed.';
@@ -191,7 +221,8 @@ async function executeRun(run, repoDir, { install = false } = {}) {
           durationMs: 0,
           log: null,
           tail: `No package.json found in ${repoDir}.`,
-          bytes: 0,
+          log: writeCheckLog(runDir, 'deps', `No package.json found in ${repoDir}.\n`),
+          bytes: Buffer.byteLength(`No package.json found in ${repoDir}.\n`),
           timedOut: false,
         });
         run.error = 'No package.json in the selected workspace.';
@@ -204,7 +235,14 @@ async function executeRun(run, repoDir, { install = false } = {}) {
           durationMs: 0,
           log: null,
           tail: 'Dependencies are not installed (no node_modules/.bin/vite). Install dependencies first, then run the gate.',
-          bytes: 0,
+          log: writeCheckLog(
+            runDir,
+            'deps',
+            'Dependencies are not installed (no node_modules/.bin/vite).\n',
+          ),
+          bytes: Buffer.byteLength(
+            'Dependencies are not installed (no node_modules/.bin/vite).\n',
+          ),
           timedOut: false,
         });
         run.error = 'Dependencies not installed.';
@@ -218,6 +256,7 @@ async function executeRun(run, repoDir, { install = false } = {}) {
             runDir: path.join(RUNS_DIR, run.id),
             checkId: check.id,
             timeout: check.timeout,
+            shell: process.platform === 'win32',
           });
           run.checks.push(result);
           writeJsonAtomic(path.join(RUNS_DIR, `${run.id}.json`), run);
@@ -266,6 +305,7 @@ function createRun({ kind, cwd, label, trigger }) {
     finishedIso: null,
     branch: null,
     head: null,
+    dirty: false,
     checks: [],
     error: null,
   };
@@ -283,6 +323,7 @@ export async function startVerify({ cwd, label = 'main', trigger = 'ui' } = {}) 
   const run = createRun({ kind: 'verify', cwd: repoDir, label, trigger });
   run.branch = await branchInfo(repoDir);
   run.head = await headInfo(repoDir);
+  run.dirty = await isDirty(repoDir);
   writeJsonAtomic(path.join(RUNS_DIR, `${run.id}.json`), run);
 
   const done = executeRun(run, repoDir, { install: false });
@@ -305,6 +346,7 @@ export async function startInstall({ cwd, trigger = 'ui' } = {}) {
   const run = createRun({ kind: 'install', cwd: repoDir, label: 'Install dependencies', trigger });
   run.branch = await branchInfo(repoDir);
   run.head = await headInfo(repoDir);
+  run.dirty = await isDirty(repoDir);
   writeJsonAtomic(path.join(RUNS_DIR, `${run.id}.json`), run);
 
   const done = executeRun(run, repoDir, { install: true });

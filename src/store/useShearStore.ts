@@ -110,13 +110,17 @@ export const useShearStore = create<ShearStoreState>()(
       // --- Object CRUD ---
 
       addObject: (obj) => {
-        const current = get().project.objects;
-        const maxZ = current.reduce((max, item) => Math.max(max, item.zIndex), -1);
-        const newObj: ShearObject = {
-          ...obj,
-          id: obj.id ?? createId(),
-          zIndex: maxZ + 1,
-        };
+              const current = get().project.objects;
+              const maxZ = current.reduce((max, item) => Math.max(max, item.zIndex), -1);
+              const requestedId = obj.id ?? createId();
+              const id = current.some((item) => item.id === requestedId)
+                ? createId()
+                : requestedId;
+              const newObj: ShearObject = {
+                ...obj,
+                id,
+                zIndex: maxZ + 1,
+              };
 
         set((state) => ({
           project: withUpdatedTimestamp(state.project, {
@@ -153,13 +157,18 @@ export const useShearStore = create<ShearStoreState>()(
       },
 
       updateObject: (id, patch) =>
-        set((state) => ({
-          project: withUpdatedTimestamp(state.project, {
-            objects: state.project.objects.map((obj) =>
-              obj.id === id ? { ...obj, ...patch } : obj,
-            ),
-          }),
-        })),
+              set((state) => {
+                // Identity and z-order are controlled by their own actions. Accepting
+                // a patch here could desynchronize selection, array order, and zIndex.
+                if (patch.id !== undefined || patch.zIndex !== undefined) return state;
+                return {
+                  project: withUpdatedTimestamp(state.project, {
+                    objects: state.project.objects.map((obj) =>
+                      obj.id === id ? { ...obj, ...patch } : obj,
+                    ),
+                  }),
+                };
+              }),
 
       replaceObjects: (removeIds, nextObjects) => {
         const removeSet = new Set(removeIds);
@@ -177,28 +186,36 @@ export const useShearStore = create<ShearStoreState>()(
       },
 
       removeObjects: (ids) => {
-        if (ids.length === 0) return;
-        const idSet = new Set(ids);
+              if (ids.length === 0) return;
+              set((state) => {
+                const locked = new Set(
+                  state.project.objects.filter((obj) => obj.locked).map((obj) => obj.id),
+                );
+                const removable = ids.filter((id) => !locked.has(id));
+                if (removable.length === 0) return state;
 
-        set((state) => {
-          const remaining = normalizeZIndices(
-            state.project.objects.filter((obj) => !idSet.has(obj.id)),
-          );
-          return {
-            project: withUpdatedTimestamp(state.project, { objects: remaining }),
-            selectedIds: state.selectedIds.filter((id) => !idSet.has(id)),
-          };
-        });
-      },
+                const remove = new Set(removable);
+                const remaining = normalizeZIndices(
+                  state.project.objects.filter((obj) => !remove.has(obj.id)),
+                );
+                return {
+                  project: withUpdatedTimestamp(state.project, { objects: remaining }),
+                  // Keep locked selections intact; removable ids leave the selection.
+                              selectedIds: state.selectedIds.filter((id) => locked.has(id)),
+                };
+              });
+            },
 
       duplicateObjects: (ids) => {
-        if (ids.length === 0) return;
-        const DUPLICATE_OFFSET_IN = 0.25;
+              if (ids.length === 0) return;
+              const DUPLICATE_OFFSET_IN = 0.25;
 
-        set((state) => {
-          const idSet = new Set(ids);
-          const targets = state.project.objects.filter((obj) => idSet.has(obj.id));
-          if (targets.length === 0) return state;
+              set((state) => {
+                const idSet = new Set(ids);
+                const targets = state.project.objects.filter(
+                  (obj) => idSet.has(obj.id) && !obj.locked,
+                );
+                if (targets.length === 0) return state;
 
           let nextZ = state.project.objects.reduce(
             (max, item) => Math.max(max, item.zIndex),
@@ -265,20 +282,35 @@ export const useShearStore = create<ShearStoreState>()(
       setBusy: (isBusy, busyMessage = null) => set({ isBusy, busyMessage }),
     }),
     {
-      // Only track project mutations in the undo/redo stack
-      partialize: (state) => ({ project: state.project }),
-      limit: 50,
-    },
+          // Only track project mutations in the undo/redo stack. Selection and
+          // viewport changes are UI state, not design history; without an equality
+          // check zundo would push a snapshot for every click and evict real edits.
+          partialize: (state) => ({ project: state.project }),
+          equality: (a, b) => a.project === b.project,
+          limit: 50,
+        },
   ),
 );
+
+/** Drop selection ids that no longer exist (e.g. after an undo). */
+const pruneSelection = (): void => {
+  const state = useShearStore.getState();
+  const valid = new Set(state.project.objects.map((obj) => obj.id));
+  const next = state.selectedIds.filter((id) => valid.has(id));
+  if (next.length !== state.selectedIds.length) {
+    useShearStore.setState({ selectedIds: next });
+  }
+};
 
 /** Convenience helpers for undo/redo buttons & keyboard shortcuts */
 export const undoShear = (): void => {
   useShearStore.temporal.getState().undo();
+  pruneSelection();
 };
 
 export const redoShear = (): void => {
   useShearStore.temporal.getState().redo();
+  pruneSelection();
 };
 
 export const clearShearHistory = (): void => {

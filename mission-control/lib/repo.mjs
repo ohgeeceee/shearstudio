@@ -338,3 +338,8 @@ export async function pushMain({ cwd, timeout = 120_000 } = {}) {
   }
   return { ok: true, output: result.stdout.trim() };
 }
+
+export async function headCommit(cwd) {
+  const result = await git(cwd, ['rev-parse', 'HEAD']);
+  return result.ok ? result.stdout.trim() : null;
+}

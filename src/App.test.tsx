@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import React, { act } from 'react';
+import { act } from 'react';
 import { createRoot, Root } from 'react-dom/client';
 import App from './App';
-import { useShearStore } from './store/useShearStore';
+import { clearShearHistory, createEmptyProject, useShearStore } from './store/useShearStore';
 
 describe('App Component', () => {
   let container: HTMLDivElement;
@@ -12,19 +12,13 @@ describe('App Component', () => {
     container = document.createElement('div');
     document.body.appendChild(container);
     useShearStore.setState({
-      project: {
-        id: 'test-proj',
-        schemaVersion: '1.0.0',
-        name: 'Test Project',
-        matPreset: '12x12',
-        unit: 'in',
-        objects: [],
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      },
+      project: createEmptyProject('Test Project', '12x12', 'in'),
       selectedIds: [],
       theme: 'dark',
+      isBusy: false,
+      busyMessage: null,
     });
+    clearShearHistory();
   });
 
   afterEach(() => {
@@ -54,8 +48,9 @@ describe('App Component', () => {
     await act(async () => {
       root?.render(<App />);
     });
-    const presetButtons = Array.from(container.querySelectorAll('button'));
-    const btn12x24 = presetButtons.find((b) => b.textContent?.includes('12x24'));
+    const btn12x24 = container.querySelector(
+      'button[data-preset="12x24"]',
+    ) as HTMLButtonElement;
     expect(btn12x24).toBeDefined();
 
     await act(async () => {
@@ -70,7 +65,7 @@ describe('App Component', () => {
       root?.render(<App />);
     });
     const toggleBtn = container.querySelector(
-      'button[aria-label="Toggle Theme"]',
+      'button[aria-label="Toggle theme"]',
     ) as HTMLButtonElement;
     expect(useShearStore.getState().theme).toBe('dark');
 
@@ -101,5 +96,29 @@ describe('App Component', () => {
     expect(state.project.objects.length).toBe(1);
     expect(state.project.objects[0].type).toBe('rect');
     expect(state.selectedIds).toContain(state.project.objects[0].id);
+  });
+
+  it('renders objects as SVG paths and shows the inspector', async () => {
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(<App />);
+    });
+    await act(async () => {
+      (
+        container.querySelector(
+          'button[aria-label="Add Rectangle"]',
+        ) as HTMLButtonElement
+      )?.click();
+    });
+
+    expect(container.querySelectorAll('g[data-object-id]').length).toBe(1);
+    const name = container.querySelector(
+      'input[aria-label="Object name"]',
+    ) as HTMLInputElement;
+    expect(name.value).toBe('Rectangle 1');
+    const x = container.querySelector(
+      'input[aria-label="X position"]',
+    ) as HTMLInputElement;
+    expect(x.value).toBe('1');
   });
 });

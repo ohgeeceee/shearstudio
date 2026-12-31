@@ -1332,7 +1332,7 @@ function renderRelease() {
 
     <div class="panel">
       <div class="panel-head"><div><div class="panel-title">Changelog draft</div><div class="panel-sub">Generated from commits since the latest tag.</div></div><span class="badge">${esc(d.suggestedBump)}</span></div>
-      <div class="panel-body"><div class="changelog">${d.changelog || '<div class="empty">No commits since the last tag.</div>'}</div></div>
+      <div class="panel-body"><div class="changelog">${d.changelog ? renderMarkdown(d.changelog) : '<div class="empty">No commits since the last tag.</div>'}</div></div>
     </div>
 
     <div class="panel">

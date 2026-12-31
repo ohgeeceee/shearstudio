@@ -34,17 +34,46 @@ import {
   mergeBranch,
   revertMerge,
   pushMain,
+  headCommit,
 } from './lib/repo.mjs';
 import { startVerify, startInstall, getRun, listRuns, checkLog } from './lib/verify.mjs';
 import { getReleaseInfo } from './lib/release.mjs';
 
 const PUBLIC_DIR = path.join(ROOT, 'public');
 const BOARD_TTL_MS = 2000;
+const HOST_ALLOWED = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/;
 
 let boardCache = { at: 0, data: null };
 let liteCache = { at: 0, data: null };
 
 ensureDirs();
+
+function isTrustedRequest(req) {
+  const host = String(req.headers.host || '');
+  if (!HOST_ALLOWED.test(host)) return false;
+
+  const origin = req.headers.origin;
+  if (origin) {
+    try {
+      return new URL(origin).host === host;
+    } catch {
+      return false;
+    }
+  }
+
+  const site = req.headers['sec-fetch-site'];
+  if (site && site !== 'same-origin' && site !== 'none') return false;
+  return true;
+}
+
+function greenForHead(head) {
+  if (!head) return null;
+  return (
+    listRuns(200).find(
+      (run) => run.kind === 'verify' && run.status === 'passed' && run.head === head,
+    ) || null
+  );
+}
 
 function sendJson(res, status, data) {
   const body = JSON.stringify(data, null, 2);
@@ -300,6 +329,15 @@ async function handleApi(req, res, url) {
   const method = req.method || 'GET';
   const pathname = url.pathname;
 
+  if (method === 'POST') {
+    if (!String(req.headers['content-type'] || '').toLowerCase().includes('application/json')) {
+      return sendJson(res, 415, { ok: false, error: 'Content-Type must be application/json.' });
+    }
+    if (!isTrustedRequest(req)) {
+      return sendJson(res, 403, { ok: false, error: 'Untrusted origin or host.' });
+    }
+  }
+
   if (method === 'GET' && pathname === '/api/health') {
     return sendJson(res, 200, {
       ok: true,
@@ -396,7 +434,7 @@ async function handleApi(req, res, url) {
 
   if (method === 'POST' && pathname === '/api/verify') {
     const body = await readBody(req).catch(() => ({}));
-    const started = await startVerify({ cwd: body.cwd || REPO_PATH, label: body.label || 'main', trigger: 'ui' });
+    const started = await startVerify({ cwd: REPO_PATH, label: body.label || 'main', trigger: 'ui' });
     if (!started.ok) {
       return sendJson(res, 409, { ok: false, code: started.code, error: started.error, existing: started.existing });
     }
@@ -405,7 +443,7 @@ async function handleApi(req, res, url) {
 
   if (method === 'POST' && pathname === '/api/install') {
     const body = await readBody(req).catch(() => ({}));
-    const started = await startInstall({ cwd: body.cwd || REPO_PATH, trigger: 'ui' });
+    const started = await startInstall({ cwd: REPO_PATH, trigger: 'ui' });
     if (!started.ok) {
       return sendJson(res, 409, { ok: false, code: started.code, error: started.error, existing: started.existing });
     }
@@ -475,12 +513,15 @@ async function handleApi(req, res, url) {
     }
 
     const verify = await startVerify({ cwd: REPO_PATH, label: `merge:${task.id}`, trigger: 'merge' });
+    const head = await headCommit(REPO_PATH);
+    const green = greenForHead(head);
     return sendJson(res, 202, {
       ok: true,
       merge,
       verifyStarted: verify.ok,
       verifyRun: verify.ok ? verify.run : null,
       verifyError: verify.ok ? null : verify.error,
+      gate: { head, greenId: green?.id || null, required: true },
     });
   }
 
@@ -497,6 +538,25 @@ async function handleApi(req, res, url) {
     const body = await readBody(req).catch(() => ({}));
     if (body.confirm !== true) {
       return sendJson(res, 400, { ok: false, error: 'Explicit confirmation required.' });
+    }
+    const status = await repoStatus(REPO_PATH);
+    if (status.dirty) {
+      return sendJson(res, 409, {
+        ok: false,
+        code: 'dirty',
+        error: 'Main working tree has uncommitted changes. Commit or stash them before pushing.',
+      });
+    }
+    const head = await headCommit(REPO_PATH);
+    const green = greenForHead(head);
+    if (!green) {
+      return sendJson(res, 409, {
+        ok: false,
+        code: 'no-green-gate',
+        error: `No passing verification run for HEAD ${head?.slice(0, 7) || 'unknown'}. Merge and run the gate before pushing.`,
+        head,
+        latest: listRuns(10).find((run) => run.kind === 'verify') || null,
+      });
     }
     const result = await pushMain({ cwd: REPO_PATH });
     return sendJson(res, result.ok ? 200 : 500, { ok: result.ok, ...result });

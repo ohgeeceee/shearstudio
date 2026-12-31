@@ -1,454 +1,453 @@
-import React from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Scissors,
-  Undo2,
-  Redo2,
-  Sun,
-  Moon,
-  Square,
   Circle,
-  Layers,
-  ZoomIn,
-  ZoomOut,
-  Maximize2,
-  Trash2,
-  Copy,
+  Square,
+  Shapes,
 } from 'lucide-react';
 import {
   useShearStore,
   undoShear,
   redoShear,
 } from './store/useShearStore';
-import {
-  MAT_PRESETS,
-  type MatPreset,
-  type Unit,
-  type ThemeMode,
-} from './types/shear';
+import { useHistoryFlags } from './hooks/useHistory';
+import { useProjectPersistence } from './hooks/useProjectPersistence';
+import { MAT_PRESETS, type ShearObject } from './types/shear';
+import { alignObjects, distributeObjects } from './geometry/align';
+import { downloadSvg } from './export/svg';
+import { downloadGcode } from './export/gcode';
+import { findFreePosition, roundedRectPath } from './geometry/shapes';
+import { Header } from './components/Header';
+import { MatStage } from './components/MatStage';
+import { Inspector } from './components/Inspector';
+import { LayersPanel } from './components/LayersPanel';
+import { StatusBar } from './components/StatusBar';
+import { ExportDialog } from './components/ExportDialog';
+import type { ExportGcodeOptions, ExportSvgOptions } from './types/shear';
 
-export const App: React.FC = () => {
+const RECT_PATH = 'M 0 0 L 2 0 L 2 2 L 0 2 Z';
+const CIRCLE_PATH = 'M 1 0 A 1 1 0 1 1 1 2 A 1 1 0 1 1 1 0 Z';
+
+type ShapeKind = 'rect' | 'circle' | 'rounded-rect';
+
+const SHAPE_LABELS: Record<ShapeKind, string> = {
+  rect: 'Rectangle',
+  circle: 'Circle',
+  'rounded-rect': 'Rounded rectangle',
+};
+
+const SHAPE_COLORS: Record<ShapeKind, string> = {
+  rect: '#22c55e',
+  circle: '#3b82f6',
+  'rounded-rect': '#f59e0b',
+};
+
+const SHAPE_PATHS: Record<ShapeKind, string> = {
+  rect: RECT_PATH,
+  circle: CIRCLE_PATH,
+  'rounded-rect': roundedRectPath(2, 2, 0.35),
+};
+
+export const App = () => {
   const project = useShearStore((state) => state.project);
   const theme = useShearStore((state) => state.theme);
   const viewport = useShearStore((state) => state.viewport);
   const selectedIds = useShearStore((state) => state.selectedIds);
+
+  const addObject = useShearStore((state) => state.addObject);
+  const updateObject = useShearStore((state) => state.updateObject);
+  const replaceObjects = useShearStore((state) => state.replaceObjects);
+  const removeObjects = useShearStore((state) => state.removeObjects);
+    const duplicateObjects = useShearStore((state) => state.duplicateObjects);
+    const reorderObject = useShearStore((state) => state.reorderObject);
+  const setSelectedIds = useShearStore((state) => state.setSelectedIds);
+  const clearSelection = useShearStore((state) => state.clearSelection);
   const setMatPreset = useShearStore((state) => state.setMatPreset);
   const setUnit = useShearStore((state) => state.setUnit);
   const setTheme = useShearStore((state) => state.setTheme);
+  const setProjectName = useShearStore((state) => state.setProjectName);
   const setViewport = useShearStore((state) => state.setViewport);
-  const addObject = useShearStore((state) => state.addObject);
-  const removeObjects = useShearStore((state) => state.removeObjects);
-  const duplicateObjects = useShearStore((state) => state.duplicateObjects);
-  const setSelectedIds = useShearStore((state) => state.setSelectedIds);
-  const clearSelection = useShearStore((state) => state.clearSelection);
 
-  const mat = MAT_PRESETS[project.matPreset];
+  const { status, persistent } = useProjectPersistence();
+  const { canUndo, canRedo } = useHistoryFlags();
+  const [rightTab, setRightTab] = useState<'inspector' | 'layers'>('inspector');
+  const [exportOpen, setExportOpen] = useState(false);
+  const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null);
 
-  const handleAddRect = () => {
-    addObject({
-      name: `Rectangle ${project.objects.length + 1}`,
-      type: 'rect',
-      operation: 'cut',
-      visible: true,
-      locked: false,
-      color: '#22c55e',
-      pathData: 'M 0 0 L 2 0 L 2 2 L 0 2 Z',
-      x: 1,
-      y: 1,
-      width: 2,
-      height: 2,
-      rotation: 0,
-      scaleX: 1,
-      scaleY: 1,
-    });
-  };
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+  }, [theme]);
 
-  const handleAddCircle = () => {
-    addObject({
-      name: `Circle ${project.objects.length + 1}`,
-      type: 'circle',
-      operation: 'cut',
-      visible: true,
-      locked: false,
-      color: '#3b82f6',
-      pathData: 'M 1 0 A 1 1 0 1 1 1 2 A 1 1 0 1 1 1 0 Z',
-      x: 3.5,
-      y: 1,
-      width: 2,
-      height: 2,
-      rotation: 0,
-      scaleX: 1,
-      scaleY: 1,
-    });
-  };
+  const selectedObjects = useMemo(
+    () => project.objects.filter((obj) => selectedIds.includes(obj.id)),
+    [project.objects, selectedIds],
+  );
 
-  const toggleTheme = () => {
-    const next: ThemeMode = theme === 'dark' ? 'light' : 'dark';
-    setTheme(next);
-  };
+  const applyPositions = useCallback(
+    (
+      ids: string[],
+      positions: Map<string, { x: number; y: number }>,
+    ) => {
+      const idSet = new Set(ids);
+      const next = project.objects.map((obj) => {
+        if (!idSet.has(obj.id)) return obj;
+        const position = positions.get(obj.id);
+        return position ? { ...obj, x: position.x, y: position.y } : obj;
+      });
+      replaceObjects([], next);
+      setSelectedIds(ids);
+    },
+    [project.objects, replaceObjects, setSelectedIds],
+  );
 
-  const isDark = theme === 'dark';
+  const applyPatch = useCallback(
+    (patch: Partial<ShearObject>) => {
+      if (selectedObjects.length === 0) return;
+      if (selectedObjects.length === 1) {
+        updateObject(selectedObjects[0].id, patch);
+        return;
+      }
+      const next = project.objects.map((obj) =>
+        selectedIds.includes(obj.id) ? { ...obj, ...patch } : obj,
+      );
+      replaceObjects([], next);
+      setSelectedIds(selectedIds);
+    },
+    [selectedObjects, project.objects, selectedIds, updateObject, replaceObjects, setSelectedIds],
+  );
+
+  const applyChanged = useCallback(
+    (changed: ShearObject[]) => {
+      const byId = new Map(changed.map((obj) => [obj.id, obj]));
+      const next = project.objects.map((obj) => byId.get(obj.id) ?? obj);
+      replaceObjects([], next);
+      setSelectedIds(selectedObjects.map((obj) => obj.id));
+    },
+    [project.objects, replaceObjects, setSelectedIds, selectedObjects],
+  );
+
+  const handleAlign = useCallback(
+    (mode: Parameters<typeof alignObjects>[1]) => {
+      if (selectedObjects.length === 0) return;
+      applyChanged(alignObjects(selectedObjects, mode, project.matPreset));
+    },
+    [selectedObjects, project.matPreset, applyChanged],
+  );
+
+  const handleDistribute = useCallback(
+    (axis: Parameters<typeof distributeObjects>[1]) => {
+      if (selectedObjects.length === 0) return;
+      applyChanged(distributeObjects(selectedObjects, axis));
+    },
+    [selectedObjects, applyChanged],
+  );
+
+  const handleMove = useCallback(
+    (ids: string[], positions: Map<string, { x: number; y: number }>) => {
+      applyPositions(ids, positions);
+    },
+    [applyPositions],
+  );
+
+  const addShape = useCallback(
+    (kind: ShapeKind) => {
+      const mat = MAT_PRESETS[project.matPreset];
+      const size = 2;
+      const position = findFreePosition(project.objects, mat, size, size);
+      const type = kind === 'rect' ? 'rect' : kind === 'circle' ? 'circle' : 'rounded-rect';
+      const count = project.objects.filter((obj) => obj.type === type).length + 1;
+
+      addObject({
+        name: `${SHAPE_LABELS[kind]} ${count}`,
+        type,
+        operation: 'cut',
+        visible: true,
+        locked: false,
+        color: SHAPE_COLORS[kind],
+        pathData: SHAPE_PATHS[kind],
+        x: position.x,
+        y: position.y,
+        width: size,
+        height: size,
+        rotation: 0,
+        scaleX: 1,
+        scaleY: 1,
+      });
+    },
+    [addObject, project.matPreset, project.objects],
+  );
+
+  const handleExport = useCallback(
+      (options: ExportSvgOptions) => {
+        downloadSvg(project, options, selectedIds);
+        setExportOpen(false);
+      },
+      [project, selectedIds],
+    );
+
+    const handleExportGcode = useCallback(
+      (options: ExportGcodeOptions, onlySelected: boolean) => {
+        downloadGcode(project, options, selectedIds, onlySelected);
+        setExportOpen(false);
+      },
+      [project, selectedIds],
+    );
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      const mod = event.metaKey || event.ctrlKey;
+      const key = event.key.toLowerCase();
+
+      if (mod && key === 'z') {
+        event.preventDefault();
+        if (event.shiftKey) redoShear();
+        else undoShear();
+        return;
+      }
+      if (mod && key === 'y') {
+        event.preventDefault();
+        redoShear();
+        return;
+      }
+      if (mod && key === 'd') {
+        event.preventDefault();
+        duplicateObjects(selectedIds);
+        return;
+      }
+      if (mod && key === 'a') {
+        event.preventDefault();
+        setSelectedIds(project.objects.map((obj) => obj.id));
+        return;
+      }
+      if (event.key === 'Delete' || event.key === 'Backspace') {
+        event.preventDefault();
+        removeObjects(selectedIds);
+        return;
+      }
+      if (event.key === 'Escape') {
+        clearSelection();
+        return;
+      }
+
+      if (event.key.startsWith('Arrow')) {
+        if (selectedIds.length === 0) return;
+        event.preventDefault();
+        const step = event.shiftKey ? 0.1 : 1;
+        const dx =
+          event.key === 'ArrowLeft'
+            ? -step
+            : event.key === 'ArrowRight'
+              ? step
+              : 0;
+        const dy =
+          event.key === 'ArrowUp'
+            ? -step
+            : event.key === 'ArrowDown'
+              ? step
+              : 0;
+        const positions = new Map(
+          selectedIds.map((id) => {
+            const obj = project.objects.find((item) => item.id === id);
+            return [id, { x: (obj?.x ?? 0) + dx, y: (obj?.y ?? 0) + dy }] as const;
+          }),
+        );
+        applyPositions(selectedIds, positions);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    selectedIds,
+    project.objects,
+    applyPositions,
+    duplicateObjects,
+    removeObjects,
+    setSelectedIds,
+    clearSelection,
+  ]);
+
+  const saveLabel = persistent
+    ? status === 'saving'
+      ? 'Saving…'
+      : status === 'error'
+        ? 'Not saved'
+        : 'Saved'
+    : 'Session only';
 
   return (
     <div
       data-theme={theme}
-      className={`h-screen flex flex-col font-sans select-none ${
-        isDark ? 'bg-neutral-950 text-neutral-100' : 'bg-neutral-100 text-neutral-900'
-      }`}
+      className="flex h-screen flex-col bg-neutral-100 text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100"
     >
-      {/* Top Header */}
-      <header
-        className={`h-14 border-b px-4 flex items-center justify-between shrink-0 ${
-          isDark
-            ? 'bg-neutral-900 border-neutral-800'
-            : 'bg-white border-neutral-300 shadow-sm'
-        }`}
-      >
-        <div className="flex items-center space-x-3">
-          <div className="flex items-center justify-center w-8 h-8 rounded-lg bg-emerald-600 text-white shadow-sm">
-            <Scissors className="w-5 h-5" />
-          </div>
-          <div>
-            <h1 className="font-bold text-base tracking-tight leading-none flex items-center gap-2">
-              Shear Studio
-              <span className="text-xs font-medium px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400">
-                v0.1.0
-              </span>
-            </h1>
-            <p className="text-xs text-neutral-400 mt-0.5">{project.name}</p>
-          </div>
-        </div>
+      <Header
+        projectName={project.name}
+        matPreset={project.matPreset}
+        unit={project.unit}
+        theme={theme}
+        saveLabel={saveLabel}
+        onThemeToggle={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+        onCommitName={(name) => setProjectName(name)}
+        onPreset={setMatPreset}
+        onUnit={setUnit}
+        onUndo={undoShear}
+        onRedo={redoShear}
+        canUndo={canUndo}
+        canRedo={canRedo}
+        onExport={() => setExportOpen(true)}
+      />
 
-        {/* Center Preset & History Controls */}
-        <div className="flex items-center space-x-2">
-          {/* Mat Presets */}
-          <div className="flex items-center space-x-1 mr-2">
-            {(['12x12', '12x24', 'joy-4.5x12'] as MatPreset[]).map((preset) => (
-              <button
-                key={preset}
-                onClick={() => setMatPreset(preset)}
-                className={`text-xs px-2.5 py-1.5 rounded font-medium transition-colors ${
-                  project.matPreset === preset
-                    ? 'bg-emerald-600 text-white'
-                    : isDark
-                      ? 'bg-neutral-800 text-neutral-300 hover:bg-neutral-700'
-                      : 'bg-neutral-200 text-neutral-700 hover:bg-neutral-300'
-                }`}
-              >
-                {preset}
-              </button>
-            ))}
-          </div>
-
-          {/* Unit Toggle */}
-          <div
-            className={`flex rounded border overflow-hidden text-xs mr-2 ${
-              isDark ? 'border-neutral-700' : 'border-neutral-300'
-            }`}
-          >
-            {(['in', 'mm'] as Unit[]).map((u) => (
-              <button
-                key={u}
-                onClick={() => setUnit(u)}
-                className={`px-2 py-1 font-semibold ${
-                  project.unit === u
-                    ? 'bg-neutral-700 text-white'
-                    : isDark
-                      ? 'bg-neutral-900 text-neutral-400 hover:text-white'
-                      : 'bg-neutral-100 text-neutral-600 hover:text-black'
-                }`}
-              >
-                {u.toUpperCase()}
-              </button>
-            ))}
-          </div>
-
-          {/* History */}
-          <div className="flex items-center space-x-1">
-            <button
-              onClick={undoShear}
-              title="Undo"
-              aria-label="Undo"
-              className={`p-1.5 rounded transition-colors ${
-                isDark
-                  ? 'hover:bg-neutral-800 text-neutral-300'
-                  : 'hover:bg-neutral-200 text-neutral-700'
-              }`}
-            >
-              <Undo2 className="w-4 h-4" />
-            </button>
-            <button
-              onClick={redoShear}
-              title="Redo"
-              aria-label="Redo"
-              className={`p-1.5 rounded transition-colors ${
-                isDark
-                  ? 'hover:bg-neutral-800 text-neutral-300'
-                  : 'hover:bg-neutral-200 text-neutral-700'
-              }`}
-            >
-              <Redo2 className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
-
-        {/* Right Settings */}
-        <div className="flex items-center space-x-2">
-          <button
-            onClick={toggleTheme}
-            aria-label="Toggle Theme"
-            className={`p-2 rounded-lg transition-colors ${
-              isDark
-                ? 'hover:bg-neutral-800 text-neutral-300'
-                : 'hover:bg-neutral-200 text-neutral-700'
-            }`}
-          >
-            {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-          </button>
-        </div>
-      </header>
-
-      {/* Main Workspace Area */}
-      <div className="flex-1 flex overflow-hidden">
-        {/* Left Toolbar */}
+      <div className="flex min-h-0 flex-1">
         <aside
-          className={`w-14 border-r flex flex-col items-center py-3 space-y-3 shrink-0 ${
-            isDark ? 'bg-neutral-900 border-neutral-800' : 'bg-white border-neutral-300'
-          }`}
+          aria-label="Create tools"
+          className="flex w-14 shrink-0 flex-col items-center gap-2 border-r border-neutral-300 bg-white py-2 dark:border-neutral-800 dark:bg-neutral-900"
         >
           <button
-            onClick={handleAddRect}
-            title="Add Rectangle"
+            type="button"
             aria-label="Add Rectangle"
-            className={`p-2.5 rounded-lg transition-colors ${
-              isDark
-                ? 'hover:bg-neutral-800 text-neutral-300 hover:text-white'
-                : 'hover:bg-neutral-100 text-neutral-700'
-            }`}
+            title="Add Rectangle (R)"
+            onClick={() => addShape('rect')}
+            className="flex h-11 w-11 items-center justify-center rounded-lg text-neutral-700 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800"
           >
-            <Square className="w-5 h-5" />
+            <Square className="h-5 w-5" />
           </button>
-
           <button
-            onClick={handleAddCircle}
-            title="Add Circle"
+            type="button"
             aria-label="Add Circle"
-            className={`p-2.5 rounded-lg transition-colors ${
-              isDark
-                ? 'hover:bg-neutral-800 text-neutral-300 hover:text-white'
-                : 'hover:bg-neutral-100 text-neutral-700'
-            }`}
+            title="Add Circle (C)"
+            onClick={() => addShape('circle')}
+            className="flex h-11 w-11 items-center justify-center rounded-lg text-neutral-700 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800"
           >
-            <Circle className="w-5 h-5" />
+            <Circle className="h-5 w-5" />
+          </button>
+          <button
+            type="button"
+            aria-label="Add Rounded Rectangle"
+            title="Add Rounded Rectangle"
+            onClick={() => addShape('rounded-rect')}
+            className="flex h-11 w-11 items-center justify-center rounded-lg text-neutral-700 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800"
+          >
+            <Shapes className="h-5 w-5" />
           </button>
         </aside>
 
-        {/* Center Canvas / Cutting Mat Area */}
-        <main
-          className={`flex-1 relative overflow-hidden flex items-center justify-center p-8 ${
-            isDark ? 'bg-neutral-950' : 'bg-neutral-200'
-          }`}
-          onClick={() => clearSelection()}
-        >
-          {/* Mat Wrapper */}
-          <div
-            className={`relative rounded-xl border shadow-2xl transition-all flex flex-col ${
-              isDark
-                ? 'bg-neutral-900/90 border-neutral-700'
-                : 'bg-white border-neutral-300'
-            }`}
-            style={{
-              width: `${Math.min(500, mat.widthIn * 40)}px`,
-              height: `${Math.min(500, mat.heightIn * 40)}px`,
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Mat Header / Label */}
-            <div
-              className={`px-3 py-1.5 border-b text-[11px] font-semibold flex justify-between items-center ${
-                isDark
-                  ? 'border-neutral-800 text-neutral-400'
-                  : 'border-neutral-200 text-neutral-600'
-              }`}
-            >
-              <span>{mat.label}</span>
-              <span>
-                {mat.widthIn}&quot; × {mat.heightIn}&quot;
-              </span>
-            </div>
-
-            {/* Mat Surface */}
-            <div className="flex-1 relative overflow-hidden p-2">
-              {/* Cutting Mat Grid Placeholder */}
-              <div
-                className={`w-full h-full rounded border border-dashed relative ${
-                  isDark ? 'border-neutral-800' : 'border-neutral-300'
-                }`}
-              >
-                {project.objects.map((obj) => {
-                  const isSelected = selectedIds.includes(obj.id);
-                  return (
-                    <div
-                      key={obj.id}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setSelectedIds([obj.id]);
-                      }}
-                      className={`absolute cursor-pointer transition-transform rounded border ${
-                        isSelected
-                          ? 'ring-2 ring-emerald-500 border-emerald-400'
-                          : 'border-transparent'
-                      }`}
-                      style={{
-                        left: `${(obj.x / mat.widthIn) * 100}%`,
-                        top: `${(obj.y / mat.heightIn) * 100}%`,
-                        width: `${(obj.width / mat.widthIn) * 100}%`,
-                        height: `${(obj.height / mat.heightIn) * 100}%`,
-                        backgroundColor: obj.color,
-                        opacity: obj.visible ? 0.85 : 0.2,
-                      }}
-                      title={`${obj.name} (${obj.operation})`}
-                    />
-                  );
-                })}
-              </div>
-            </div>
-          </div>
+        <main className="relative min-w-0 flex-1 overflow-hidden bg-neutral-200 dark:bg-neutral-950">
+          <MatStage
+            project={project}
+            selectedIds={selectedIds}
+            viewport={viewport}
+            onSelect={setSelectedIds}
+            onMove={handleMove}
+            onSetViewport={setViewport}
+            onCursor={(x, y) =>
+              setCursor(x === null || y === null ? null : { x, y })
+            }
+          />
         </main>
 
-        {/* Right Inspector & Layers Panel */}
-        <aside
-          className={`w-64 border-l flex flex-col shrink-0 ${
-            isDark ? 'bg-neutral-900 border-neutral-800' : 'bg-white border-neutral-300'
-          }`}
-        >
-          {/* Panel Header */}
+        <aside className="flex w-72 shrink-0 flex-col border-l border-neutral-300 bg-white dark:border-neutral-800 dark:bg-neutral-900">
           <div
-            className={`p-3 border-b flex items-center justify-between text-xs font-semibold uppercase tracking-wider ${
-              isDark
-                ? 'border-neutral-800 text-neutral-400'
-                : 'border-neutral-200 text-neutral-600'
-            }`}
+            role="tablist"
+            aria-label="Inspector and layers"
+            className="flex shrink-0 border-b border-neutral-200 dark:border-neutral-800"
           >
-            <div className="flex items-center space-x-1.5">
-              <Layers className="w-4 h-4" />
-              <span>Layers ({project.objects.length})</span>
-            </div>
-            {selectedIds.length > 0 && (
-              <div className="flex items-center space-x-1">
-                <button
-                  onClick={() => duplicateObjects(selectedIds)}
-                  title="Duplicate Selected"
-                  aria-label="Duplicate Selected"
-                  className="p-1 hover:text-emerald-400"
-                >
-                  <Copy className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  onClick={() => removeObjects(selectedIds)}
-                  title="Delete Selected"
-                  aria-label="Delete Selected"
-                  className="p-1 hover:text-red-400"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            )}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={rightTab === 'inspector'}
+              onClick={() => setRightTab('inspector')}
+              className={`flex-1 px-3 py-2 text-xs font-semibold uppercase tracking-wider ${
+                rightTab === 'inspector'
+                  ? 'border-b-2 border-emerald-600 text-emerald-700 dark:text-emerald-300'
+                  : 'text-neutral-500 hover:bg-neutral-50 dark:hover:bg-neutral-800'
+              }`}
+            >
+              Inspector
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={rightTab === 'layers'}
+              onClick={() => setRightTab('layers')}
+              className={`flex-1 px-3 py-2 text-xs font-semibold uppercase tracking-wider ${
+                rightTab === 'layers'
+                  ? 'border-b-2 border-emerald-600 text-emerald-700 dark:text-emerald-300'
+                  : 'text-neutral-500 hover:bg-neutral-50 dark:hover:bg-neutral-800'
+              }`}
+            >
+              Layers
+            </button>
           </div>
 
-          {/* Object List */}
-          <div className="flex-1 overflow-y-auto p-2 space-y-1">
-            {project.objects.length === 0 ? (
-              <div className="text-center py-8 text-neutral-500 text-xs">
-                No objects on mat yet.
-                <br />
-                Click tools on the left to add shapes.
-              </div>
+          <div className="flex min-h-0 flex-1">
+            {rightTab === 'inspector' ? (
+              <Inspector
+                project={project}
+                selected={selectedObjects}
+                onPatch={applyPatch}
+                onAlign={handleAlign}
+                onDistribute={handleDistribute}
+                onDuplicate={(ids) => duplicateObjects(ids)}
+                onDelete={(ids) => removeObjects(ids)}
+              />
             ) : (
-              project.objects
-                .slice()
-                .reverse()
-                .map((obj) => {
-                  const isSelected = selectedIds.includes(obj.id);
-                  return (
-                    <div
-                      key={obj.id}
-                      onClick={() => setSelectedIds([obj.id])}
-                      className={`px-3 py-2 rounded text-xs flex items-center justify-between cursor-pointer transition-colors ${
-                        isSelected
-                          ? 'bg-emerald-600/20 text-emerald-300 border border-emerald-500/30'
-                          : isDark
-                            ? 'hover:bg-neutral-800 text-neutral-300'
-                            : 'hover:bg-neutral-100 text-neutral-700'
-                      }`}
-                    >
-                      <div className="flex items-center space-x-2 truncate">
-                        <span
-                          className="w-2.5 h-2.5 rounded-full shrink-0"
-                          style={{ backgroundColor: obj.color }}
-                        />
-                        <span className="truncate">{obj.name}</span>
-                      </div>
-                      <span className="text-[10px] uppercase font-mono text-neutral-400 shrink-0">
-                        {obj.operation}
-                      </span>
-                    </div>
-                  );
-                })
+              <LayersPanel
+                project={project}
+                selectedIds={selectedIds}
+                onSelect={(ids, additive) =>
+                  setSelectedIds(additive ? [...new Set([...selectedIds, ...ids])] : ids)
+                }
+                onToggleVisible={(id) =>
+                  updateObject(id, {
+                    visible: !project.objects.find((obj) => obj.id === id)?.visible,
+                  })
+                }
+                onToggleLocked={(id) =>
+                  updateObject(id, {
+                    locked: !project.objects.find((obj) => obj.id === id)?.locked,
+                  })
+                }
+                onReorder={reorderObject}
+                onDuplicate={(ids) => duplicateObjects(ids)}
+                onDelete={(ids) => removeObjects(ids)}
+              />
             )}
           </div>
         </aside>
       </div>
 
-      {/* Bottom Status Bar */}
-      <footer
-        className={`h-7 border-t px-4 flex items-center justify-between text-[11px] shrink-0 ${
-          isDark
-            ? 'bg-neutral-900 border-neutral-800 text-neutral-400'
-            : 'bg-white border-neutral-300 text-neutral-600'
-        }`}
-      >
-        <div className="flex items-center space-x-4">
-          <span>Preset: {mat.label}</span>
-          <span>
-            Dimensions: {mat.widthIn}&quot; × {mat.heightIn}&quot;
-          </span>
-          <span>Objects: {project.objects.length}</span>
-        </div>
+      <StatusBar
+        projectName={project.name}
+        matLabel={MAT_PRESETS[project.matPreset].label}
+        matWidthIn={MAT_PRESETS[project.matPreset].widthIn}
+        matHeightIn={MAT_PRESETS[project.matPreset].heightIn}
+        objectCount={project.objects.length}
+        selectedCount={selectedObjects.length}
+        viewport={viewport}
+        onSetViewport={setViewport}
+        saveLabel={saveLabel}
+        persistent={persistent}
+        cursor={cursor}
+      />
 
-        <div className="flex items-center space-x-3">
-          <div className="flex items-center space-x-1">
-            <button
-              onClick={() =>
-                setViewport({ zoom: Math.max(0.25, viewport.zoom - 0.1) })
-              }
-              title="Zoom Out"
-              aria-label="Zoom Out"
-              className="hover:text-white"
-            >
-              <ZoomOut className="w-3.5 h-3.5" />
-            </button>
-            <span className="font-mono">{Math.round(viewport.zoom * 100)}%</span>
-            <button
-              onClick={() =>
-                setViewport({ zoom: Math.min(4, viewport.zoom + 0.1) })
-              }
-              title="Zoom In"
-              aria-label="Zoom In"
-              className="hover:text-white"
-            >
-              <ZoomIn className="w-3.5 h-3.5" />
-            </button>
-            <button
-              onClick={() => setViewport({ zoom: 1, panX: 0, panY: 0 })}
-              title="Reset View"
-              aria-label="Reset View"
-              className="hover:text-white ml-1"
-            >
-              <Maximize2 className="w-3 h-3" />
-            </button>
-          </div>
-        </div>
-      </footer>
+      <ExportDialog
+        open={exportOpen}
+        selectedCount={selectedObjects.length}
+        objectCount={project.objects.length}
+        onClose={() => setExportOpen(false)}
+                onExport={handleExport}
+                onExportGcode={handleExportGcode}
+              />
     </div>
   );
 };
