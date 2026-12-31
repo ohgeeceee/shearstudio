@@ -8,3 +8,6 @@
 export * from './units';
 export * from './bounds';
 export * from './align';
+export * from './shapes';
+export * from './booleanOffset';
+export * from './smartGuides';

@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Scissors,
   Undo2,
@@ -6,26 +6,49 @@ import {
   Sun,
   Moon,
   Square,
+  RectangleHorizontal,
   Circle,
-  Layers,
+  Star,
+  Hexagon,
+  Type,
   ZoomIn,
   ZoomOut,
   Maximize2,
-  Trash2,
-  Copy,
+  Globe,
+  Grid3X3,
+  Magnet,
+  ScanLine,
+  Download,
+  FolderOpen,
 } from 'lucide-react';
 import {
   useShearStore,
   undoShear,
   redoShear,
 } from './store/useShearStore';
-import { convertUnit, formatDimension } from './geometry';
 import {
   MAT_PRESETS,
   type MatPreset,
   type Unit,
   type ThemeMode,
 } from './types/shear';
+import {
+  convertUnit,
+  createShapeObject,
+  createTextObject,
+  formatDimension,
+  type BasicShapeKind,
+} from './geometry';
+import { CuttingMat } from './components/CuttingMat';
+import { StudioInspector } from './components/StudioInspector';
+import { ImportSvgModal } from './features/svg-import';
+import { TraceImageModal } from './features/trace';
+import { ExportModal } from './export';
+import {
+  isIndexedDbAvailable,
+  ProjectsModal,
+  saveProject,
+} from './storage';
 
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 4;
@@ -46,61 +69,139 @@ export const App: React.FC = () => {
   const theme = useShearStore((state) => state.theme);
   const viewport = useShearStore((state) => state.viewport);
   const selectedIds = useShearStore((state) => state.selectedIds);
+  const setProjectName = useShearStore((state) => state.setProjectName);
   const setMatPreset = useShearStore((state) => state.setMatPreset);
   const setUnit = useShearStore((state) => state.setUnit);
   const setTheme = useShearStore((state) => state.setTheme);
   const setViewport = useShearStore((state) => state.setViewport);
   const addObject = useShearStore((state) => state.addObject);
-  const removeObjects = useShearStore((state) => state.removeObjects);
-  const duplicateObjects = useShearStore((state) => state.duplicateObjects);
-  const setSelectedIds = useShearStore((state) => state.setSelectedIds);
-  const clearSelection = useShearStore((state) => state.clearSelection);
 
-  const mat = MAT_PRESETS[project.matPreset];
-  const matScale = Math.min(40, 500 / mat.widthIn, 500 / mat.heightIn);
-  const formattedMatDimensions = `${formatMatDimension(mat.widthIn, project.unit)} × ${formatMatDimension(mat.heightIn, project.unit)}`;
+  const [isImportOpen, setIsImportOpen] = useState(false);
+  const [isTraceOpen, setIsTraceOpen] = useState(false);
+  const [isExportOpen, setIsExportOpen] = useState(false);
+  const [isProjectsOpen, setIsProjectsOpen] = useState(false);
+  const anyModalOpen =
+    isImportOpen || isTraceOpen || isExportOpen || isProjectsOpen;
 
+  // Sync theme onto document.documentElement so :root[data-theme='light'] applies
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     document.documentElement.classList.toggle('dark', theme === 'dark');
   }, [theme]);
 
-  const handleAddRect = () => {
-    addObject({
-      name: `Rectangle ${project.objects.length + 1}`,
-      type: 'rect',
-      operation: 'cut',
-      visible: true,
-      locked: false,
-      color: '#22c55e',
-      pathData: 'M 0 0 L 2 0 L 2 2 L 0 2 Z',
-      x: 1,
-      y: 1,
-      width: 2,
-      height: 2,
-      rotation: 0,
-      scaleX: 1,
-      scaleY: 1,
-    });
+  // Debounced local-first auto-save to IndexedDB once a project has layers
+  useEffect(() => {
+    if (!isIndexedDbAvailable() || project.objects.length === 0) return;
+    const timer = setTimeout(() => {
+      void saveProject(project).catch(() => {
+        // Ignore storage errors in private browsing or restricted contexts
+      });
+    }, 1200);
+    return () => clearTimeout(timer);
+  }, [project]);
+
+  const mat = MAT_PRESETS[project.matPreset];
+  const isDark = theme === 'dark';
+  const formattedMatDimensions = `${formatMatDimension(mat.widthIn, project.unit)} × ${formatMatDimension(mat.heightIn, project.unit)}`;
+
+  // Photoshop-style keyboard shortcuts (ignored when typing in inputs)
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inEditable =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+      if (inEditable || anyModalOpen) return;
+
+      const mod = e.ctrlKey || e.metaKey;
+      const state = useShearStore.getState();
+
+      if (mod && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) {
+          redoShear();
+        } else {
+          undoShear();
+        }
+        return;
+      }
+      if (mod && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        redoShear();
+        return;
+      }
+      if (mod && e.key.toLowerCase() === 'd') {
+        if (state.selectedIds.length > 0) {
+          e.preventDefault();
+          state.duplicateObjects(state.selectedIds);
+        }
+        return;
+      }
+      if (mod && e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        state.setSelectedIds(
+          state.project.objects.filter((o) => !o.locked).map((o) => o.id),
+        );
+        return;
+      }
+      if (e.key === 'Escape') {
+        state.clearSelection();
+        return;
+      }
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        const removable = state.project.objects
+          .filter((o) => state.selectedIds.includes(o.id) && !o.locked)
+          .map((o) => o.id);
+        if (removable.length > 0) {
+          e.preventDefault();
+          state.removeObjects(removable);
+        }
+        return;
+      }
+      if (
+        e.key === 'ArrowLeft' ||
+        e.key === 'ArrowRight' ||
+        e.key === 'ArrowUp' ||
+        e.key === 'ArrowDown'
+      ) {
+        const movable = state.project.objects.filter(
+          (o) => state.selectedIds.includes(o.id) && !o.locked,
+        );
+        if (movable.length === 0) return;
+        e.preventDefault();
+        const step = e.shiftKey
+          ? state.viewport.gridStepIn
+          : state.viewport.snapToGrid
+            ? Math.min(0.125, state.viewport.gridStepIn)
+            : 0.0625;
+        const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
+        const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
+        state.replaceObjects(
+          movable.map((o) => o.id),
+          movable.map((o) => ({
+            ...o,
+            x: Math.round((o.x + dx) * 1000) / 1000,
+            y: Math.round((o.y + dy) * 1000) / 1000,
+          })),
+        );
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [anyModalOpen]);
+
+  const handleAddShape = (kind: BasicShapeKind) => {
+    addObject(createShapeObject(kind, project.objects.length, project.matPreset));
   };
 
-  const handleAddCircle = () => {
-    addObject({
-      name: `Circle ${project.objects.length + 1}`,
-      type: 'circle',
-      operation: 'cut',
-      visible: true,
-      locked: false,
-      color: '#3b82f6',
-      pathData: 'M 1 0 A 1 1 0 1 1 1 2 A 1 1 0 1 1 1 0 Z',
-      x: 3.5,
-      y: 1,
-      width: 2,
-      height: 2,
-      rotation: 0,
-      scaleX: 1,
-      scaleY: 1,
-    });
+  const handleAddText = () => {
+    addObject(
+      createTextObject('Hello Shear', project.objects.length, project.matPreset),
+    );
   };
 
   const toggleTheme = () => {
@@ -108,7 +209,9 @@ export const App: React.FC = () => {
     setTheme(next);
   };
 
-  const isDark = theme === 'dark';
+  const toolBtnClass = isDark
+    ? 'hover:bg-neutral-800 text-neutral-300 hover:text-white'
+    : 'hover:bg-neutral-100 text-neutral-700 hover:text-black';
 
   return (
     <div
@@ -119,34 +222,46 @@ export const App: React.FC = () => {
     >
       {/* Top Header */}
       <header
-        className={`h-14 border-b px-4 flex items-center justify-between shrink-0 ${
+        className={`h-14 border-b px-4 flex items-center justify-between shrink-0 gap-3 ${
           isDark
             ? 'bg-neutral-900 border-neutral-800'
             : 'bg-white border-neutral-300 shadow-sm'
         }`}
       >
-        <div className="flex items-center space-x-3">
-          <div className="flex items-center justify-center w-8 h-8 rounded-lg bg-emerald-600 text-white shadow-sm">
+        <div className="flex items-center space-x-3 min-w-0">
+          <div className="flex items-center justify-center w-8 h-8 rounded-lg bg-emerald-600 text-white shadow-sm shrink-0">
             <Scissors className="w-5 h-5" />
           </div>
-          <div>
+          <div className="min-w-0">
             <h1 className="font-bold text-base tracking-tight leading-none flex items-center gap-2">
               Shear Studio
               <span className="text-xs font-medium px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400">
                 v0.1.0
               </span>
             </h1>
-            <p className="text-xs text-neutral-400 mt-0.5">{project.name}</p>
+            <div className="mt-0.5 flex items-center gap-1.5">
+              <span className="sr-only">{project.name}</span>
+              <input
+                type="text"
+                aria-label="Project name"
+                value={project.name}
+                onChange={(e) => setProjectName(e.target.value)}
+                className={`text-xs bg-transparent border-b border-transparent focus:border-emerald-500 outline-none truncate max-w-[180px] ${
+                  isDark ? 'text-neutral-400 focus:text-neutral-100' : 'text-neutral-600 focus:text-neutral-900'
+                }`}
+              />
+            </div>
           </div>
         </div>
 
-        {/* Center Preset & History Controls */}
+        {/* Center Preset, Unit, Grid/Snap & History Controls */}
         <div className="flex items-center space-x-2">
           {/* Mat Presets */}
-          <div className="flex items-center space-x-1 mr-2">
+          <div className="flex items-center space-x-1 mr-1">
             {(['12x12', '12x24', 'joy-4.5x12'] as MatPreset[]).map((preset) => (
               <button
                 key={preset}
+                type="button"
                 onClick={() => setMatPreset(preset)}
                 className={`text-xs px-2.5 py-1.5 rounded font-medium transition-colors ${
                   project.matPreset === preset
@@ -163,13 +278,14 @@ export const App: React.FC = () => {
 
           {/* Unit Toggle */}
           <div
-            className={`flex rounded border overflow-hidden text-xs mr-2 ${
+            className={`flex rounded border overflow-hidden text-xs mr-1 ${
               isDark ? 'border-neutral-700' : 'border-neutral-300'
             }`}
           >
             {(['in', 'mm'] as Unit[]).map((u) => (
               <button
                 key={u}
+                type="button"
                 onClick={() => setUnit(u)}
                 className={`px-2 py-1 font-semibold ${
                   project.unit === u
@@ -184,45 +300,92 @@ export const App: React.FC = () => {
             ))}
           </div>
 
+          {/* Grid & Snap Toggles */}
+          <div className="flex items-center space-x-1 mr-1">
+            <button
+              type="button"
+              onClick={() => setViewport({ showGrid: !viewport.showGrid })}
+              title={viewport.showGrid ? 'Hide Grid' : 'Show Grid'}
+              aria-label="Toggle Grid"
+              aria-pressed={viewport.showGrid}
+              className={`p-1.5 rounded transition-colors ${
+                viewport.showGrid
+                  ? 'bg-emerald-600/20 text-emerald-400'
+                  : toolBtnClass
+              }`}
+            >
+              <Grid3X3 className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewport({ snapToGrid: !viewport.snapToGrid })}
+              title={viewport.snapToGrid ? 'Snap to Grid: ON' : 'Snap to Grid: OFF'}
+              aria-label="Toggle Snap to Grid"
+              aria-pressed={viewport.snapToGrid}
+              className={`p-1.5 rounded transition-colors ${
+                viewport.snapToGrid
+                  ? 'bg-emerald-600/20 text-emerald-400'
+                  : toolBtnClass
+              }`}
+            >
+              <Magnet className="w-4 h-4" />
+            </button>
+          </div>
+
           {/* History */}
           <div className="flex items-center space-x-1">
             <button
+              type="button"
               onClick={undoShear}
-              title="Undo"
+              title="Undo (Ctrl+Z)"
               aria-label="Undo"
-              className={`p-1.5 rounded transition-colors ${
-                isDark
-                  ? 'hover:bg-neutral-800 text-neutral-300'
-                  : 'hover:bg-neutral-200 text-neutral-700'
-              }`}
+              className={`p-1.5 rounded transition-colors ${toolBtnClass}`}
             >
               <Undo2 className="w-4 h-4" />
             </button>
             <button
+              type="button"
               onClick={redoShear}
-              title="Redo"
+              title="Redo (Ctrl+Shift+Z)"
               aria-label="Redo"
-              className={`p-1.5 rounded transition-colors ${
-                isDark
-                  ? 'hover:bg-neutral-800 text-neutral-300'
-                  : 'hover:bg-neutral-200 text-neutral-700'
-              }`}
+              className={`p-1.5 rounded transition-colors ${toolBtnClass}`}
             >
               <Redo2 className="w-4 h-4" />
             </button>
           </div>
         </div>
 
-        {/* Right Settings */}
+        {/* Right Settings, Projects & Export */}
         <div className="flex items-center space-x-2">
           <button
+            type="button"
+            onClick={() => setIsProjectsOpen(true)}
+            aria-label="Open Projects"
+            title="Local Projects & .shear.json Backups"
+            className={`px-3 py-1.5 rounded-lg text-xs font-medium border flex items-center gap-1.5 transition-colors ${
+              isDark
+                ? 'border-neutral-700 bg-neutral-800 hover:bg-neutral-700 text-neutral-200'
+                : 'border-neutral-300 bg-neutral-100 hover:bg-neutral-200 text-neutral-800'
+            }`}
+          >
+            <FolderOpen className="w-3.5 h-3.5" />
+            Projects
+          </button>
+          <button
+            type="button"
+            onClick={() => setIsExportOpen(true)}
+            aria-label="Export Cut File"
+            title="Export 1:1 Cut SVG or G-code"
+            className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white flex items-center gap-1.5 shadow-sm transition-colors"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Export
+          </button>
+          <button
+            type="button"
             onClick={toggleTheme}
             aria-label="Toggle Theme"
-            className={`p-2 rounded-lg transition-colors ${
-              isDark
-                ? 'hover:bg-neutral-800 text-neutral-300'
-                : 'hover:bg-neutral-200 text-neutral-700'
-            }`}
+            className={`p-2 rounded-lg transition-colors ${toolBtnClass}`}
           >
             {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </button>
@@ -231,195 +394,113 @@ export const App: React.FC = () => {
 
       {/* Main Workspace Area */}
       <div className="flex-1 flex overflow-hidden">
-        {/* Left Toolbar */}
+        {/* Left Photoshop-style Tool Rail */}
         <aside
-          className={`w-14 border-r flex flex-col items-center py-3 space-y-3 shrink-0 ${
+          aria-label="Design tools"
+          className={`w-14 border-r flex flex-col items-center py-3 space-y-2 shrink-0 ${
             isDark ? 'bg-neutral-900 border-neutral-800' : 'bg-white border-neutral-300'
           }`}
         >
           <button
-            onClick={handleAddRect}
+            type="button"
+            onClick={() => handleAddShape('rect')}
             title="Add Rectangle"
             aria-label="Add Rectangle"
-            className={`p-2.5 rounded-lg transition-colors ${
-              isDark
-                ? 'hover:bg-neutral-800 text-neutral-300 hover:text-white'
-                : 'hover:bg-neutral-100 text-neutral-700'
-            }`}
+            className={`p-2.5 rounded-lg transition-colors ${toolBtnClass}`}
           >
             <Square className="w-5 h-5" />
           </button>
 
           <button
-            onClick={handleAddCircle}
+            type="button"
+            onClick={() => handleAddShape('rounded-rect')}
+            title="Add Rounded Rectangle"
+            aria-label="Add Rounded Rectangle"
+            className={`p-2.5 rounded-lg transition-colors ${toolBtnClass}`}
+          >
+            <RectangleHorizontal className="w-5 h-5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleAddShape('circle')}
             title="Add Circle"
             aria-label="Add Circle"
-            className={`p-2.5 rounded-lg transition-colors ${
-              isDark
-                ? 'hover:bg-neutral-800 text-neutral-300 hover:text-white'
-                : 'hover:bg-neutral-100 text-neutral-700'
-            }`}
+            className={`p-2.5 rounded-lg transition-colors ${toolBtnClass}`}
           >
             <Circle className="w-5 h-5" />
           </button>
-        </aside>
 
-        {/* Center Canvas / Cutting Mat Area */}
-        <main
-          className={`flex-1 relative overflow-hidden flex items-center justify-center p-8 ${
-            isDark ? 'bg-neutral-950' : 'bg-neutral-200'
-          }`}
-          onClick={() => clearSelection()}
-        >
-          {/* Mat Wrapper */}
-          <div
-            data-testid="mat-wrapper"
-            className={`relative rounded-xl border shadow-2xl transition-all flex flex-col ${
-              isDark
-                ? 'bg-neutral-900/90 border-neutral-700'
-                : 'bg-white border-neutral-300'
-            }`}
-            style={{
-              width: `${mat.widthIn * matScale}px`,
-              height: `${mat.heightIn * matScale}px`,
-              transform: `translate(${viewport.panX}px, ${viewport.panY}px) scale(${viewport.zoom})`,
-              transformOrigin: 'center center',
-            }}
-            onClick={(e) => e.stopPropagation()}
+          <button
+            type="button"
+            onClick={() => handleAddShape('star')}
+            title="Add Star"
+            aria-label="Add Star"
+            className={`p-2.5 rounded-lg transition-colors ${toolBtnClass}`}
           >
-            {/* Mat Header / Label */}
-            <div
-              className={`px-3 py-1.5 border-b text-[11px] font-semibold flex justify-between items-center ${
-                isDark
-                  ? 'border-neutral-800 text-neutral-400'
-                  : 'border-neutral-200 text-neutral-600'
-              }`}
-            >
-              <span>{mat.label}</span>
-              <span data-testid="mat-dimensions">{formattedMatDimensions}</span>
-            </div>
+            <Star className="w-5 h-5" />
+          </button>
 
-            {/* Mat Surface */}
-            <div className="flex-1 relative overflow-hidden p-2">
-              {/* Cutting Mat Grid Placeholder */}
-              <div
-                className={`w-full h-full rounded border border-dashed relative ${
-                  isDark ? 'border-neutral-800' : 'border-neutral-300'
-                }`}
-              >
-                {project.objects.map((obj) => {
-                  const isSelected = selectedIds.includes(obj.id);
-                  return (
-                    <div
-                      key={obj.id}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setSelectedIds([obj.id]);
-                      }}
-                      className={`absolute cursor-pointer transition-transform rounded border ${
-                        isSelected
-                          ? 'ring-2 ring-emerald-500 border-emerald-400'
-                          : 'border-transparent'
-                      }`}
-                      style={{
-                        left: `${(obj.x / mat.widthIn) * 100}%`,
-                        top: `${(obj.y / mat.heightIn) * 100}%`,
-                        width: `${(obj.width / mat.widthIn) * 100}%`,
-                        height: `${(obj.height / mat.heightIn) * 100}%`,
-                        backgroundColor: obj.color,
-                        opacity: obj.visible ? 0.85 : 0.2,
-                      }}
-                      title={`${obj.name} (${obj.operation})`}
-                    />
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-        </main>
+          <button
+            type="button"
+            onClick={() => handleAddShape('polygon')}
+            title="Add Hexagon"
+            aria-label="Add Hexagon"
+            className={`p-2.5 rounded-lg transition-colors ${toolBtnClass}`}
+          >
+            <Hexagon className="w-5 h-5" />
+          </button>
 
-        {/* Right Inspector & Layers Panel */}
-        <aside
-          className={`w-64 border-l flex flex-col shrink-0 ${
-            isDark ? 'bg-neutral-900 border-neutral-800' : 'bg-white border-neutral-300'
-          }`}
-        >
-          {/* Panel Header */}
+          <button
+            type="button"
+            onClick={handleAddText}
+            title="Add Text"
+            aria-label="Add Text"
+            className={`p-2.5 rounded-lg transition-colors ${toolBtnClass}`}
+          >
+            <Type className="w-5 h-5" />
+          </button>
+
           <div
-            className={`p-3 border-b flex items-center justify-between text-xs font-semibold uppercase tracking-wider ${
+            className={`w-7 border-t my-1 ${
+              isDark ? 'border-neutral-800' : 'border-neutral-200'
+            }`}
+          />
+
+          <button
+            type="button"
+            onClick={() => setIsImportOpen(true)}
+            title="Import Free SVG (Library / Public URL)"
+            aria-label="Import Free SVG"
+            className={`p-2.5 rounded-lg transition-colors ${
               isDark
-                ? 'border-neutral-800 text-neutral-400'
-                : 'border-neutral-200 text-neutral-600'
+                ? 'hover:bg-emerald-600/20 text-emerald-400 hover:text-emerald-300'
+                : 'hover:bg-emerald-50 text-emerald-700'
             }`}
           >
-            <div className="flex items-center space-x-1.5">
-              <Layers className="w-4 h-4" />
-              <span>Layers ({project.objects.length})</span>
-            </div>
-            {selectedIds.length > 0 && (
-              <div className="flex items-center space-x-1">
-                <button
-                  onClick={() => duplicateObjects(selectedIds)}
-                  title="Duplicate Selected"
-                  aria-label="Duplicate Selected"
-                  className="p-1 hover:text-emerald-400"
-                >
-                  <Copy className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  onClick={() => removeObjects(selectedIds)}
-                  title="Delete Selected"
-                  aria-label="Delete Selected"
-                  className="p-1 hover:text-red-400"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            )}
-          </div>
+            <Globe className="w-5 h-5" />
+          </button>
 
-          {/* Object List */}
-          <div className="flex-1 overflow-y-auto p-2 space-y-1">
-            {project.objects.length === 0 ? (
-              <div className="text-center py-8 text-neutral-500 text-xs">
-                No objects on mat yet.
-                <br />
-                Click tools on the left to add shapes.
-              </div>
-            ) : (
-              project.objects
-                .slice()
-                .reverse()
-                .map((obj) => {
-                  const isSelected = selectedIds.includes(obj.id);
-                  return (
-                    <div
-                      key={obj.id}
-                      onClick={() => setSelectedIds([obj.id])}
-                      className={`px-3 py-2 rounded text-xs flex items-center justify-between cursor-pointer transition-colors ${
-                        isSelected
-                          ? 'bg-emerald-600/20 text-emerald-300 border border-emerald-500/30'
-                          : isDark
-                            ? 'hover:bg-neutral-800 text-neutral-300'
-                            : 'hover:bg-neutral-100 text-neutral-700'
-                      }`}
-                    >
-                      <div className="flex items-center space-x-2 truncate">
-                        <span
-                          className="w-2.5 h-2.5 rounded-full shrink-0"
-                          style={{ backgroundColor: obj.color }}
-                        />
-                        <span className="truncate">{obj.name}</span>
-                      </div>
-                      <span className="text-[10px] uppercase font-mono text-neutral-400 shrink-0">
-                        {obj.operation}
-                      </span>
-                    </div>
-                  );
-                })
-            )}
-          </div>
+          <button
+            type="button"
+            onClick={() => setIsTraceOpen(true)}
+            title="Trace Image (PNG/JPG to Cut Path)"
+            aria-label="Trace Image"
+            className={`p-2.5 rounded-lg transition-colors ${
+              isDark
+                ? 'hover:bg-emerald-600/20 text-emerald-400 hover:text-emerald-300'
+                : 'hover:bg-emerald-50 text-emerald-700'
+            }`}
+          >
+            <ScanLine className="w-5 h-5" />
+          </button>
         </aside>
+
+        {/* Center Interactive Cutting Mat Canvas */}
+        <CuttingMat formattedMatDimensions={formattedMatDimensions} />
+
+        {/* Right Properties, Align & Layers Inspector */}
+        <StudioInspector />
       </div>
 
       {/* Bottom Status Bar */}
@@ -436,11 +517,20 @@ export const App: React.FC = () => {
             Dimensions: {formattedMatDimensions}
           </span>
           <span>Objects: {project.objects.length}</span>
+          {selectedIds.length > 0 && (
+            <span className="text-emerald-400">
+              Selected: {selectedIds.length}
+            </span>
+          )}
+          <span className="hidden md:inline opacity-70">
+            Space+Drag pan · Ctrl+Wheel zoom · Shift+Click multi-select
+          </span>
         </div>
 
         <div className="flex items-center space-x-3">
           <div className="flex items-center space-x-1">
             <button
+              type="button"
               onClick={() =>
                 setViewport({ zoom: clampZoom(viewport.zoom - ZOOM_STEP) })
               }
@@ -453,8 +543,11 @@ export const App: React.FC = () => {
             >
               <ZoomOut className="w-3.5 h-3.5" />
             </button>
-            <span className="font-mono">{Math.round(viewport.zoom * 100)}%</span>
+            <span className="font-mono w-10 text-center">
+              {Math.round(viewport.zoom * 100)}%
+            </span>
             <button
+              type="button"
               onClick={() =>
                 setViewport({ zoom: clampZoom(viewport.zoom + ZOOM_STEP) })
               }
@@ -468,6 +561,7 @@ export const App: React.FC = () => {
               <ZoomIn className="w-3.5 h-3.5" />
             </button>
             <button
+              type="button"
               onClick={() => setViewport({ zoom: 1, panX: 0, panY: 0 })}
               title="Reset View"
               aria-label="Reset View"
@@ -478,6 +572,23 @@ export const App: React.FC = () => {
           </div>
         </div>
       </footer>
+
+      <ImportSvgModal
+        isOpen={isImportOpen}
+        onClose={() => setIsImportOpen(false)}
+      />
+      <TraceImageModal
+        isOpen={isTraceOpen}
+        onClose={() => setIsTraceOpen(false)}
+      />
+      <ExportModal
+        isOpen={isExportOpen}
+        onClose={() => setIsExportOpen(false)}
+      />
+      <ProjectsModal
+        isOpen={isProjectsOpen}
+        onClose={() => setIsProjectsOpen(false)}
+      />
     </div>
   );
 };
