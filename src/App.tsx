@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import {
   Scissors,
   Undo2,
@@ -19,12 +19,27 @@ import {
   undoShear,
   redoShear,
 } from './store/useShearStore';
+import { convertUnit, formatDimension } from './geometry';
 import {
   MAT_PRESETS,
   type MatPreset,
   type Unit,
   type ThemeMode,
 } from './types/shear';
+
+const MIN_ZOOM = 0.25;
+const MAX_ZOOM = 4;
+const ZOOM_STEP = 0.1;
+
+const clampZoom = (zoom: number): number =>
+  Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(zoom * 100) / 100));
+
+const formatMatDimension = (valueIn: number, unit: Unit): string => {
+  const converted = convertUnit(valueIn, 'in', unit);
+  return unit === 'mm'
+    ? formatDimension(converted, 'mm', 1)
+    : formatDimension(converted, 'in', Number.isInteger(converted) ? 0 : 1);
+};
 
 export const App: React.FC = () => {
   const project = useShearStore((state) => state.project);
@@ -42,6 +57,13 @@ export const App: React.FC = () => {
   const clearSelection = useShearStore((state) => state.clearSelection);
 
   const mat = MAT_PRESETS[project.matPreset];
+  const matScale = Math.min(40, 500 / mat.widthIn, 500 / mat.heightIn);
+  const formattedMatDimensions = `${formatMatDimension(mat.widthIn, project.unit)} × ${formatMatDimension(mat.heightIn, project.unit)}`;
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+  }, [theme]);
 
   const handleAddRect = () => {
     addObject({
@@ -251,14 +273,17 @@ export const App: React.FC = () => {
         >
           {/* Mat Wrapper */}
           <div
+            data-testid="mat-wrapper"
             className={`relative rounded-xl border shadow-2xl transition-all flex flex-col ${
               isDark
                 ? 'bg-neutral-900/90 border-neutral-700'
                 : 'bg-white border-neutral-300'
             }`}
             style={{
-              width: `${Math.min(500, mat.widthIn * 40)}px`,
-              height: `${Math.min(500, mat.heightIn * 40)}px`,
+              width: `${mat.widthIn * matScale}px`,
+              height: `${mat.heightIn * matScale}px`,
+              transform: `translate(${viewport.panX}px, ${viewport.panY}px) scale(${viewport.zoom})`,
+              transformOrigin: 'center center',
             }}
             onClick={(e) => e.stopPropagation()}
           >
@@ -271,9 +296,7 @@ export const App: React.FC = () => {
               }`}
             >
               <span>{mat.label}</span>
-              <span>
-                {mat.widthIn}&quot; × {mat.heightIn}&quot;
-              </span>
+              <span data-testid="mat-dimensions">{formattedMatDimensions}</span>
             </div>
 
             {/* Mat Surface */}
@@ -409,8 +432,8 @@ export const App: React.FC = () => {
       >
         <div className="flex items-center space-x-4">
           <span>Preset: {mat.label}</span>
-          <span>
-            Dimensions: {mat.widthIn}&quot; × {mat.heightIn}&quot;
+          <span data-testid="status-dimensions">
+            Dimensions: {formattedMatDimensions}
           </span>
           <span>Objects: {project.objects.length}</span>
         </div>
@@ -419,22 +442,28 @@ export const App: React.FC = () => {
           <div className="flex items-center space-x-1">
             <button
               onClick={() =>
-                setViewport({ zoom: Math.max(0.25, viewport.zoom - 0.1) })
+                setViewport({ zoom: clampZoom(viewport.zoom - ZOOM_STEP) })
               }
+              disabled={viewport.zoom <= MIN_ZOOM}
               title="Zoom Out"
               aria-label="Zoom Out"
-              className="hover:text-white"
+              className={`disabled:opacity-40 disabled:cursor-not-allowed ${
+                isDark ? 'hover:text-white' : 'hover:text-neutral-900'
+              }`}
             >
               <ZoomOut className="w-3.5 h-3.5" />
             </button>
             <span className="font-mono">{Math.round(viewport.zoom * 100)}%</span>
             <button
               onClick={() =>
-                setViewport({ zoom: Math.min(4, viewport.zoom + 0.1) })
+                setViewport({ zoom: clampZoom(viewport.zoom + ZOOM_STEP) })
               }
+              disabled={viewport.zoom >= MAX_ZOOM}
               title="Zoom In"
               aria-label="Zoom In"
-              className="hover:text-white"
+              className={`disabled:opacity-40 disabled:cursor-not-allowed ${
+                isDark ? 'hover:text-white' : 'hover:text-neutral-900'
+              }`}
             >
               <ZoomIn className="w-3.5 h-3.5" />
             </button>
@@ -442,7 +471,7 @@ export const App: React.FC = () => {
               onClick={() => setViewport({ zoom: 1, panX: 0, panY: 0 })}
               title="Reset View"
               aria-label="Reset View"
-              className="hover:text-white ml-1"
+              className={`ml-1 ${isDark ? 'hover:text-white' : 'hover:text-neutral-900'}`}
             >
               <Maximize2 className="w-3 h-3" />
             </button>
