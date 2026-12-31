@@ -7,7 +7,12 @@ import {
 } from '../types/shear';
 import { useShearStore } from '../store/useShearStore';
 import { snapToGrid } from '../geometry/units';
-import { getObjectBounds } from '../geometry/bounds';
+import {
+  doBoundsIntersect,
+  getEnclosingBounds,
+  getObjectBounds,
+} from '../geometry/bounds';
+import { computeSmartSnap, type SmartGuide } from '../geometry/smartGuides';
 import { transformPathData } from '../features/svg-import/parseSvg';
 
 type ResizeCorner = 'nw' | 'ne' | 'sw' | 'se';
@@ -50,11 +55,23 @@ interface DragPanState {
   originPanY: number;
 }
 
+interface DragMarqueeState {
+  mode: 'marquee';
+  startClientX: number;
+  startClientY: number;
+  matLeftPx: number;
+  matTopPx: number;
+  pxPerIn: number;
+  additive: boolean;
+  initialSelection: string[];
+}
+
 type InteractionState =
   | DragMoveState
   | DragResizeState
   | DragRotateState
-  | DragPanState;
+  | DragPanState
+  | DragMarqueeState;
 
 const BASE_PX_PER_IN = 42;
 const RULER_SIZE_PX = 24;
@@ -103,7 +120,16 @@ export const CuttingMat: React.FC = () => {
   const [interaction, setInteraction] = useState<InteractionState | null>(null);
   const [liveBadge, setLiveBadge] = useState<string | null>(null);
   const [isSpaceHeld, setIsSpaceHeld] = useState(false);
+  const [activeGuides, setActiveGuides] = useState<SmartGuide[]>([]);
+  const [marqueeRect, setMarqueeRect] = useState<{
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+  } | null>(null);
 
+  const matSurfaceRef = useRef<HTMLDivElement | null>(null);
+  const justFinishedMarqueeRef = useRef(false);
   const interactionRef = useRef<InteractionState | null>(null);
   interactionRef.current = interaction;
 
@@ -158,17 +184,98 @@ export const CuttingMat: React.FC = () => {
         return;
       }
 
+      if (current.mode === 'marquee') {
+        const x1 = current.startClientX - current.matLeftPx;
+        const y1 = current.startClientY - current.matTopPx;
+        const x2 = e.clientX - current.matLeftPx;
+        const y2 = e.clientY - current.matTopPx;
+        const rx = Math.min(x1, x2);
+        const ry = Math.min(y1, y2);
+        const rw = Math.abs(x2 - x1);
+        const rh = Math.abs(y2 - y1);
+        setMarqueeRect({ x: rx, y: ry, w: rw, h: rh });
+
+        const box = {
+          minX: rx / current.pxPerIn,
+          minY: ry / current.pxPerIn,
+          maxX: (rx + rw) / current.pxPerIn,
+          maxY: (ry + rh) / current.pxPerIn,
+          width: rw / current.pxPerIn,
+          height: rh / current.pxPerIn,
+          centerX: (rx + rw / 2) / current.pxPerIn,
+          centerY: (ry + rh / 2) / current.pxPerIn,
+        };
+
+        const hits = useShearStore
+          .getState()
+          .project.objects.filter(
+            (obj) =>
+              obj.visible &&
+              !obj.locked &&
+              doBoundsIntersect(box, getObjectBounds(obj)),
+          )
+          .map((obj) => obj.id);
+
+        const nextSel = current.additive
+          ? Array.from(new Set([...current.initialSelection, ...hits]))
+          : hits;
+        setSelectedIds(nextSel);
+        return;
+      }
+
       if (current.mode === 'move') {
         let dxIn = (e.clientX - current.startClientX) / current.pxPerIn;
         let dyIn = (e.clientY - current.startClientY) / current.pxPerIn;
         const first = current.origins[0];
         if (!first) return;
 
-        if (viewport.snapToGrid && viewport.gridStepIn > 0) {
-          const snappedX = snapToGrid(first.x + dxIn, viewport.gridStepIn);
-          const snappedY = snapToGrid(first.y + dyIn, viewport.gridStepIn);
-          dxIn = snappedX - first.x;
-          dyIn = snappedY - first.y;
+        const storeState = useShearStore.getState();
+        const movingIds = new Set(current.origins.map((o) => o.id));
+        const movedPreview = current.origins
+          .map((origin) => {
+            const origObj = storeState.project.objects.find((o) => o.id === origin.id);
+            return origObj
+              ? { ...origObj, x: origin.x + dxIn, y: origin.y + dyIn }
+              : null;
+          })
+          .filter((o): o is ShearObject => o !== null);
+
+        let snappedByGuideX = false;
+        let snappedByGuideY = false;
+
+        if (!e.altKey && movedPreview.length > 0) {
+          const movingBounds = getEnclosingBounds(movedPreview);
+          const others = storeState.project.objects.filter(
+            (o) => !movingIds.has(o.id),
+          );
+          if (movingBounds) {
+            const snap = computeSmartSnap(
+              movingBounds,
+              others,
+              storeState.project.matPreset,
+              0.14,
+            );
+            if (snap.guides.some((g) => g.axis === 'x')) {
+              dxIn += snap.dx;
+              snappedByGuideX = true;
+            }
+            if (snap.guides.some((g) => g.axis === 'y')) {
+              dyIn += snap.dy;
+              snappedByGuideY = true;
+            }
+            setActiveGuides(snap.guides);
+          }
+        } else {
+          setActiveGuides([]);
+        }
+
+        if (!e.altKey && viewport.snapToGrid && viewport.gridStepIn > 0) {
+          if (!snappedByGuideX) {
+            dxIn = snapToGrid(first.x + dxIn, viewport.gridStepIn) - first.x;
+          }
+          if (!snappedByGuideY) {
+            dyIn = snapToGrid(first.y + dyIn, viewport.gridStepIn) - first.y;
+          }
         }
 
         const nextPatches = new Map<string, Partial<ShearObject>>();
@@ -283,6 +390,12 @@ export const CuttingMat: React.FC = () => {
       livePatchesRef.current = new Map();
       setInteraction(null);
       setLiveBadge(null);
+      setActiveGuides([]);
+      if (current?.mode === 'marquee') {
+        setMarqueeRect(null);
+        justFinishedMarqueeRef.current = true;
+        return;
+      }
 
       if (!current || current.mode === 'pan' || patches.size === 0) return;
 
@@ -351,6 +464,7 @@ export const CuttingMat: React.FC = () => {
     setViewport,
     updateObject,
     replaceObjects,
+    setSelectedIds,
     forcePreview,
   ]);
 
@@ -374,6 +488,26 @@ export const CuttingMat: React.FC = () => {
         originPanY: viewport.panY,
       });
     }
+  };
+
+  const handleMatPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button === 1 || isSpaceHeld) {
+      handleCanvasPointerDown(e);
+      return;
+    }
+    if (e.button !== 0 || !matSurfaceRef.current) return;
+    e.stopPropagation();
+    const rect = matSurfaceRef.current.getBoundingClientRect();
+    setInteraction({
+      mode: 'marquee',
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      matLeftPx: rect.left,
+      matTopPx: rect.top,
+      pxPerIn,
+      additive: e.shiftKey,
+      initialSelection: selectedIds,
+    });
   };
 
   const handleObjectPointerDown = (
@@ -606,7 +740,15 @@ export const CuttingMat: React.FC = () => {
 
           {/* Cutting Mat Surface */}
           <div
-            onClick={() => clearSelection()}
+            ref={matSurfaceRef}
+            onPointerDown={handleMatPointerDown}
+            onClick={() => {
+              if (justFinishedMarqueeRef.current) {
+                justFinishedMarqueeRef.current = false;
+                return;
+              }
+              clearSelection();
+            }}
             style={{ width: matWidthPx, height: matHeightPx }}
             className={`relative border shadow-2xl overflow-visible ${
               isDark
@@ -614,6 +756,39 @@ export const CuttingMat: React.FC = () => {
                 : 'bg-white border-neutral-400'
             }`}
           >
+            {/* Smart Alignment Snap Guides */}
+            {activeGuides.map((g, idx) =>
+              g.axis === 'x' ? (
+                <div
+                  key={`sg-x-${idx}-${g.posIn}`}
+                  style={{ left: g.posIn * pxPerIn }}
+                  className="absolute top-0 bottom-0 w-px bg-pink-500 shadow-[0_0_4px_#ec4899] pointer-events-none z-50"
+                  aria-hidden="true"
+                />
+              ) : (
+                <div
+                  key={`sg-y-${idx}-${g.posIn}`}
+                  style={{ top: g.posIn * pxPerIn }}
+                  className="absolute left-0 right-0 h-px bg-pink-500 shadow-[0_0_4px_#ec4899] pointer-events-none z-50"
+                  aria-hidden="true"
+                />
+              ),
+            )}
+
+            {/* Marquee Selection Box */}
+            {marqueeRect && marqueeRect.w > 2 && marqueeRect.h > 2 && (
+              <div
+                style={{
+                  left: marqueeRect.x,
+                  top: marqueeRect.y,
+                  width: marqueeRect.w,
+                  height: marqueeRect.h,
+                }}
+                className="absolute border border-emerald-400 bg-emerald-500/15 pointer-events-none z-50"
+                aria-hidden="true"
+              />
+            )}
+
             {/* Grid Overlay */}
             {viewport.showGrid && (
               <svg

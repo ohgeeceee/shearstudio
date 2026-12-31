@@ -13,18 +13,21 @@ import {
   ArrowUp,
   ArrowUpToLine,
   Circle,
+  Combine,
   Copy,
   Crosshair,
   Eye,
   EyeOff,
   FlipHorizontal2,
   FlipVertical2,
+  GripVertical,
   Hexagon,
   Layers,
   Link2,
   Lock,
   PenTool,
   RotateCw,
+  Scissors,
   SlidersHorizontal,
   Square,
   Star,
@@ -32,24 +35,31 @@ import {
   Type,
   Unlink2,
   Unlock,
+  Wand2,
 } from 'lucide-react';
 import {
   type AlignMode,
+  type BooleanOp,
   type DistributeAxis,
   type ObjectType,
+  type OffsetJoinStyle,
   type OperationType,
   type ShearObject,
 } from '../types/shear';
 import { useShearStore } from '../store/useShearStore';
 import {
   alignObjects,
+  applyBooleanOp,
+  createOffsetObject,
   CURATED_SWATCHES,
   distributeObjects,
   FONT_OPTIONS,
   inToMm,
   mmToIn,
+  reorderLayersByDrop,
 } from '../geometry';
 import { transformPathData } from '../features/svg-import/parseSvg';
+import { convertTextObjectToPath } from '../features/trace/textToPath';
 
 const EMPTY_BOUNDS = () => ({
   minX: Infinity,
@@ -105,12 +115,19 @@ export const StudioInspector: React.FC = () => {
   const setSelectedIds = useShearStore((state) => state.setSelectedIds);
 
   const [lockAspect, setLockAspect] = useState(true);
+  const [offsetDistanceIn, setOffsetDistanceIn] = useState(0.15);
+  const [offsetJoin, setOffsetJoin] = useState<OffsetJoinStyle>('round');
+  const [offsetColor, setOffsetColor] = useState('#f8fafc');
+  const [effectError, setEffectError] = useState<string | null>(null);
+  const [draggedLayerId, setDraggedLayerId] = useState<string | null>(null);
+  const [dropTargetId, setDropTargetId] = useState<string | null>(null);
   const isDark = theme === 'dark';
 
   const selectedObjects = project.objects.filter((obj) =>
     selectedIds.includes(obj.id),
   );
   const unlockedSelected = selectedObjects.filter((obj) => !obj.locked);
+  const vectorUnlocked = unlockedSelected.filter((obj) => obj.type !== 'text');
   const activeObj = selectedObjects.length === 1 ? selectedObjects[0] : null;
   const unit = project.unit;
 
@@ -119,8 +136,38 @@ export const StudioInspector: React.FC = () => {
   const fromDisplay = (val: number): number =>
     unit === 'mm' ? mmToIn(val) : val;
 
+  const handleConvertTextToPath = () => {
+    if (!activeObj || activeObj.type !== 'text' || activeObj.locked) return;
+    try {
+      setEffectError(null);
+      const vectorObj = convertTextObjectToPath(activeObj);
+      replaceObjects([activeObj.id], [vectorObj]);
+    } catch (err) {
+      setEffectError(
+        err instanceof Error ? err.message : 'Could not convert text to path.',
+      );
+    }
+  };
+
+  const handleLayerDrop = (targetId: string) => {
+    if (draggedLayerId && draggedLayerId !== targetId) {
+      const reordered = reorderLayersByDrop(
+        project.objects,
+        draggedLayerId,
+        targetId,
+      );
+      replaceObjects(
+        project.objects.map((o) => o.id),
+        reordered,
+      );
+    }
+    setDraggedLayerId(null);
+    setDropTargetId(null);
+  };
+
   const handleAlign = (mode: AlignMode) => {
     if (unlockedSelected.length === 0) return;
+    setEffectError(null);
     const aligned = alignObjects(unlockedSelected, mode, project.matPreset);
     replaceObjects(
       unlockedSelected.map((o) => o.id),
@@ -130,11 +177,49 @@ export const StudioInspector: React.FC = () => {
 
   const handleDistribute = (axis: DistributeAxis) => {
     if (unlockedSelected.length < 3) return;
+    setEffectError(null);
     const distributed = distributeObjects(unlockedSelected, axis);
     replaceObjects(
       unlockedSelected.map((o) => o.id),
       distributed,
     );
+  };
+
+  const handleBoolean = (op: BooleanOp) => {
+    if (vectorUnlocked.length < 2) return;
+    try {
+      setEffectError(null);
+      const result = applyBooleanOp(vectorUnlocked, op);
+      replaceObjects(
+        vectorUnlocked.map((o) => o.id),
+        [result],
+      );
+    } catch (err) {
+      setEffectError(
+        err instanceof Error ? err.message : 'Boolean operation failed.',
+      );
+    }
+  };
+
+  const handleApplyOffset = () => {
+    if (!activeObj || activeObj.locked || activeObj.type === 'text') return;
+    try {
+      setEffectError(null);
+      const offsetObj = createOffsetObject(
+        activeObj,
+        { distanceIn: offsetDistanceIn, joinStyle: offsetJoin },
+        { color: offsetColor },
+      );
+      replaceObjects(
+        [activeObj.id],
+        offsetDistanceIn > 0 ? [offsetObj, activeObj] : [activeObj, offsetObj],
+      );
+      setSelectedIds([offsetObj.id]);
+    } catch (err) {
+      setEffectError(
+        err instanceof Error ? err.message : 'Offset operation failed.',
+      );
+    }
   };
 
   const handleBulkUpdate = (patch: Partial<ShearObject>) => {
@@ -266,6 +351,55 @@ export const StudioInspector: React.FC = () => {
             <AlignVerticalDistributeCenter className="w-3.5 h-3.5" />
           </button>
         </div>
+      </div>
+
+      {/* Boolean Combine Bar */}
+      <div className={`px-3 py-2 border-b ${sectionBorder}`}>
+        <div className="flex items-center justify-between mb-1.5">
+          <span className={`text-[10px] font-semibold uppercase tracking-wider flex items-center gap-1 ${mutedText}`}>
+            <Combine className="w-3 h-3" />
+            Combine Paths
+          </span>
+          <span className={`text-[9px] font-mono ${mutedText}`}>
+            {vectorUnlocked.length >= 2 ? `${vectorUnlocked.length} shapes` : '2+ shapes'}
+          </span>
+        </div>
+        <div className="grid grid-cols-4 gap-1">
+          {(
+            [
+              { op: 'weld', label: 'Weld', title: 'Union (Weld overlapping shapes)' },
+              { op: 'slice', label: 'Slice', title: 'Subtract top shape(s) from bottom' },
+              { op: 'intersect', label: 'Overlap', title: 'Keep only overlapping area (Intersect)' },
+              { op: 'exclude', label: 'Exclude', title: 'Remove overlapping area (XOR)' },
+            ] as const
+          ).map(({ op, label, title }) => (
+            <button
+              key={op}
+              type="button"
+              disabled={vectorUnlocked.length < 2}
+              onClick={() => handleBoolean(op)}
+              title={title}
+              aria-label={`Combine ${label}`}
+              className={`py-1 rounded border text-[10px] font-semibold transition-colors disabled:opacity-30 ${
+                isDark
+                  ? 'border-neutral-700 bg-neutral-950 text-neutral-300 hover:border-emerald-500 hover:text-emerald-300'
+                  : 'border-neutral-300 bg-neutral-50 text-neutral-700 hover:border-emerald-600 hover:text-emerald-700'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {effectError && (
+          <p
+            role="alert"
+            className={`mt-1.5 text-[10px] leading-snug ${
+              isDark ? 'text-red-300' : 'text-red-700'
+            }`}
+          >
+            {effectError}
+          </p>
+        )}
       </div>
 
       {/* Properties Inspector */}
@@ -600,6 +734,75 @@ export const StudioInspector: React.FC = () => {
               </div>
             </div>
 
+            {/* Offset / Sticker Border (for vector layers) */}
+            {activeObj.type !== 'text' && (
+              <div className={`pt-2 border-t space-y-2 ${sectionBorder}`}>
+                <span className={`text-[10px] font-semibold uppercase tracking-wider flex items-center gap-1 ${mutedText}`}>
+                  <Scissors className="w-3 h-3" />
+                  Offset / Sticker Border
+                </span>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="space-y-0.5">
+                    <span className={`text-[10px] ${mutedText}`}>
+                      Distance ({unit})
+                    </span>
+                    <input
+                      type="number"
+                      step={unit === 'mm' ? 1 : 0.05}
+                      min={unit === 'mm' ? -25 : -1}
+                      max={unit === 'mm' ? 50 : 2}
+                      disabled={activeObj.locked}
+                      aria-label="Offset distance"
+                      value={toDisplay(offsetDistanceIn)}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        if (!Number.isFinite(val)) return;
+                        setOffsetDistanceIn(Math.max(-1, Math.min(2, fromDisplay(val))));
+                      }}
+                      className={`w-full px-2 py-1 rounded border text-xs font-mono outline-none disabled:opacity-50 ${inputClass}`}
+                    />
+                  </label>
+                  <label className="space-y-0.5">
+                    <span className={`text-[10px] ${mutedText}`}>Corner</span>
+                    <select
+                      disabled={activeObj.locked}
+                      aria-label="Offset corner style"
+                      value={offsetJoin}
+                      onChange={(e) =>
+                        setOffsetJoin(e.target.value as OffsetJoinStyle)
+                      }
+                      className={`w-full px-2 py-1 rounded border text-xs outline-none disabled:opacity-50 ${inputClass}`}
+                    >
+                      <option value="round">Round</option>
+                      <option value="miter">Miter</option>
+                      <option value="bevel">Bevel</option>
+                    </select>
+                  </label>
+                </div>
+                <div className="flex items-center gap-2">
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="color"
+                      disabled={activeObj.locked}
+                      aria-label="Offset border color"
+                      value={offsetColor}
+                      onChange={(e) => setOffsetColor(e.target.value)}
+                      className="w-6 h-6 rounded border border-neutral-600 bg-transparent cursor-pointer"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    disabled={activeObj.locked || Math.abs(offsetDistanceIn) < 0.01}
+                    onClick={handleApplyOffset}
+                    aria-label="Add Offset Border"
+                    className="flex-1 py-1.5 rounded-lg text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white transition-colors"
+                  >
+                    {offsetDistanceIn >= 0 ? 'Add Sticker Offset' : 'Create Inset'}
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* Text Properties (only for editable text layers) */}
             {activeObj.type === 'text' && activeObj.textProps && (
               <div className={`pt-2 border-t space-y-2 ${sectionBorder}`}>
@@ -709,6 +912,17 @@ export const StudioInspector: React.FC = () => {
                     </button>
                   ))}
                 </div>
+                <button
+                  type="button"
+                  disabled={activeObj.locked}
+                  onClick={handleConvertTextToPath}
+                  aria-label="Convert Text to Vector Path"
+                  title="Outline text into vector cut paths for Weld, Slice, Offset, and G-code"
+                  className="w-full py-1.5 rounded-lg text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <Wand2 className="w-3.5 h-3.5" />
+                  Convert Text to Path
+                </button>
               </div>
             )}
           </div>
@@ -815,10 +1029,34 @@ export const StudioInspector: React.FC = () => {
             .sort((a, b) => b.zIndex - a.zIndex)
             .map((obj) => {
               const isSelected = selectedIds.includes(obj.id);
+              const isDropTarget =
+                dropTargetId === obj.id && draggedLayerId !== obj.id;
               const Icon = getLayerIcon(obj.type);
               return (
                 <div
                   key={obj.id}
+                  draggable
+                  onDragStart={(e) => {
+                    setDraggedLayerId(obj.id);
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('text/plain', obj.id);
+                  }}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = 'move';
+                    if (dropTargetId !== obj.id) setDropTargetId(obj.id);
+                  }}
+                  onDragLeave={() => {
+                    if (dropTargetId === obj.id) setDropTargetId(null);
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    handleLayerDrop(obj.id);
+                  }}
+                  onDragEnd={() => {
+                    setDraggedLayerId(null);
+                    setDropTargetId(null);
+                  }}
                   onClick={(e) => {
                     if (e.shiftKey) {
                       setSelectedIds(
@@ -830,14 +1068,19 @@ export const StudioInspector: React.FC = () => {
                       setSelectedIds([obj.id]);
                     }
                   }}
-                  className={`px-2 py-1.5 rounded-lg text-xs flex items-center gap-1.5 cursor-pointer transition-colors ${
-                    isSelected
-                      ? 'bg-emerald-600/20 text-emerald-300 border border-emerald-500/40'
-                      : isDark
-                        ? 'hover:bg-neutral-800 text-neutral-300 border border-transparent'
-                        : 'hover:bg-neutral-100 text-neutral-700 border border-transparent'
+                  className={`px-1.5 py-1.5 rounded-lg text-xs flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    draggedLayerId === obj.id ? 'opacity-40' : ''
+                  } ${
+                    isDropTarget
+                      ? 'ring-2 ring-emerald-400'
+                      : isSelected
+                        ? 'bg-emerald-600/20 text-emerald-300 border border-emerald-500/40'
+                        : isDark
+                          ? 'hover:bg-neutral-800 text-neutral-300 border border-transparent'
+                          : 'hover:bg-neutral-100 text-neutral-700 border border-transparent'
                   }`}
                 >
+                  <GripVertical className="w-3 h-3 shrink-0 opacity-40 cursor-grab active:cursor-grabbing" />
                   <span
                     className="w-2.5 h-2.5 rounded-sm shrink-0 border border-black/20"
                     style={{ backgroundColor: obj.color }}
