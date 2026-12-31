@@ -19,6 +19,7 @@ import {
   Magnet,
   ScanLine,
   Download,
+  FolderOpen,
 } from 'lucide-react';
 import {
   useShearStore,
@@ -42,6 +43,11 @@ import { StudioInspector } from './components/StudioInspector';
 import { ImportSvgModal } from './features/svg-import';
 import { TraceImageModal } from './features/trace';
 import { ExportModal } from './export';
+import {
+  isIndexedDbAvailable,
+  ProjectsModal,
+  saveProject,
+} from './storage';
 
 export const App: React.FC = () => {
   const project = useShearStore((state) => state.project);
@@ -58,7 +64,20 @@ export const App: React.FC = () => {
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [isTraceOpen, setIsTraceOpen] = useState(false);
   const [isExportOpen, setIsExportOpen] = useState(false);
-  const anyModalOpen = isImportOpen || isTraceOpen || isExportOpen;
+  const [isProjectsOpen, setIsProjectsOpen] = useState(false);
+  const anyModalOpen =
+    isImportOpen || isTraceOpen || isExportOpen || isProjectsOpen;
+
+  // Debounced local-first auto-save to IndexedDB once a project has layers
+  useEffect(() => {
+    if (!isIndexedDbAvailable() || project.objects.length === 0) return;
+    const timer = setTimeout(() => {
+      void saveProject(project).catch(() => {
+        // Ignore storage errors in private browsing or restricted contexts
+      });
+    }, 1200);
+    return () => clearTimeout(timer);
+  }, [project]);
 
   const mat = MAT_PRESETS[project.matPreset];
   const isDark = theme === 'dark';
@@ -319,8 +338,22 @@ export const App: React.FC = () => {
           </div>
         </div>
 
-        {/* Right Settings & Export */}
+        {/* Right Settings, Projects & Export */}
         <div className="flex items-center space-x-2">
+          <button
+            type="button"
+            onClick={() => setIsProjectsOpen(true)}
+            aria-label="Open Projects"
+            title="Local Projects & .shear.json Backups"
+            className={`px-3 py-1.5 rounded-lg text-xs font-medium border flex items-center gap-1.5 transition-colors ${
+              isDark
+                ? 'border-neutral-700 bg-neutral-800 hover:bg-neutral-700 text-neutral-200'
+                : 'border-neutral-300 bg-neutral-100 hover:bg-neutral-200 text-neutral-800'
+            }`}
+          >
+            <FolderOpen className="w-3.5 h-3.5" />
+            Projects
+          </button>
           <button
             type="button"
             onClick={() => setIsExportOpen(true)}
@@ -530,6 +563,10 @@ export const App: React.FC = () => {
       <ExportModal
         isOpen={isExportOpen}
         onClose={() => setIsExportOpen(false)}
+      />
+      <ProjectsModal
+        isOpen={isProjectsOpen}
+        onClose={() => setIsProjectsOpen(false)}
       />
     </div>
   );
