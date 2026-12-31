@@ -56,6 +56,9 @@ export const App: React.FC = () => {
   const addObject = useShearStore((state) => state.addObject);
 
   const [isImportOpen, setIsImportOpen] = useState(false);
+  const [isTraceOpen, setIsTraceOpen] = useState(false);
+  const [isExportOpen, setIsExportOpen] = useState(false);
+  const anyModalOpen = isImportOpen || isTraceOpen || isExportOpen;
 
   const mat = MAT_PRESETS[project.matPreset];
   const isDark = theme === 'dark';
@@ -70,7 +73,7 @@ export const App: React.FC = () => {
           target.tagName === 'TEXTAREA' ||
           target.tagName === 'SELECT' ||
           target.isContentEditable);
-      if (inEditable || isImportOpen) return;
+      if (inEditable || anyModalOpen) return;
 
       const mod = e.ctrlKey || e.metaKey;
       const state = useShearStore.getState();
@@ -148,7 +151,7 @@ export const App: React.FC = () => {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isImportOpen]);
+  }, [anyModalOpen]);
 
   const handleAddShape = (kind: BasicShapeKind) => {
     addObject(createShapeObject(kind, project.objects.length, project.matPreset));
@@ -316,8 +319,18 @@ export const App: React.FC = () => {
           </div>
         </div>
 
-        {/* Right Settings */}
+        {/* Right Settings & Export */}
         <div className="flex items-center space-x-2">
+          <button
+            type="button"
+            onClick={() => setIsExportOpen(true)}
+            aria-label="Export Cut File"
+            title="Export 1:1 Cut SVG or G-code"
+            className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white flex items-center gap-1.5 shadow-sm transition-colors"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Export
+          </button>
           <button
             type="button"
             onClick={toggleTheme}
@@ -417,6 +430,20 @@ export const App: React.FC = () => {
           >
             <Globe className="w-5 h-5" />
           </button>
+
+          <button
+            type="button"
+            onClick={() => setIsTraceOpen(true)}
+            title="Trace Image (PNG/JPG to Cut Path)"
+            aria-label="Trace Image"
+            className={`p-2.5 rounded-lg transition-colors ${
+              isDark
+                ? 'hover:bg-emerald-600/20 text-emerald-400 hover:text-emerald-300'
+                : 'hover:bg-emerald-50 text-emerald-700'
+            }`}
+          >
+            <ScanLine className="w-5 h-5" />
+          </button>
         </aside>
 
         {/* Center Interactive Cutting Mat Canvas */}
@@ -495,6 +522,14 @@ export const App: React.FC = () => {
       <ImportSvgModal
         isOpen={isImportOpen}
         onClose={() => setIsImportOpen(false)}
+      />
+      <TraceImageModal
+        isOpen={isTraceOpen}
+        onClose={() => setIsTraceOpen(false)}
+      />
+      <ExportModal
+        isOpen={isExportOpen}
+        onClose={() => setIsExportOpen(false)}
       />
     </div>
   );
