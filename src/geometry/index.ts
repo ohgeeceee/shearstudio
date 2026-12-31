@@ -8,3 +8,4 @@
 export * from './units';
 export * from './bounds';
 export * from './align';
+export * from './shapes';
