@@ -100,7 +100,13 @@ const rescalePathData = (
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 
-export const CuttingMat: React.FC = () => {
+export interface CuttingMatProps {
+  formattedMatDimensions?: string;
+}
+
+export const CuttingMat: React.FC<CuttingMatProps> = ({
+  formattedMatDimensions,
+}) => {
   const project = useShearStore((state) => state.project);
   const selectedIds = useShearStore((state) => state.selectedIds);
   const viewport = useShearStore((state) => state.viewport);
@@ -113,9 +119,12 @@ export const CuttingMat: React.FC = () => {
 
   const isDark = theme === 'dark';
   const mat = MAT_PRESETS[project.matPreset];
-  const pxPerIn = BASE_PX_PER_IN * viewport.zoom;
+  const pxPerIn = BASE_PX_PER_IN;
+  const screenPxPerIn = BASE_PX_PER_IN * viewport.zoom;
   const matWidthPx = mat.widthIn * pxPerIn;
   const matHeightPx = mat.heightIn * pxPerIn;
+  const dimensionsLabel =
+    formattedMatDimensions ?? `${mat.widthIn} in × ${mat.heightIn} in`;
 
   const [interaction, setInteraction] = useState<InteractionState | null>(null);
   const [liveBadge, setLiveBadge] = useState<string | null>(null);
@@ -185,10 +194,11 @@ export const CuttingMat: React.FC = () => {
       }
 
       if (current.mode === 'marquee') {
-        const x1 = current.startClientX - current.matLeftPx;
-        const y1 = current.startClientY - current.matTopPx;
-        const x2 = e.clientX - current.matLeftPx;
-        const y2 = e.clientY - current.matTopPx;
+        const localScale = current.pxPerIn / BASE_PX_PER_IN;
+        const x1 = (current.startClientX - current.matLeftPx) / localScale;
+        const y1 = (current.startClientY - current.matTopPx) / localScale;
+        const x2 = (e.clientX - current.matLeftPx) / localScale;
+        const y2 = (e.clientY - current.matTopPx) / localScale;
         const rx = Math.min(x1, x2);
         const ry = Math.min(y1, y2);
         const rw = Math.abs(x2 - x1);
@@ -196,14 +206,14 @@ export const CuttingMat: React.FC = () => {
         setMarqueeRect({ x: rx, y: ry, w: rw, h: rh });
 
         const box = {
-          minX: rx / current.pxPerIn,
-          minY: ry / current.pxPerIn,
-          maxX: (rx + rw) / current.pxPerIn,
-          maxY: (ry + rh) / current.pxPerIn,
-          width: rw / current.pxPerIn,
-          height: rh / current.pxPerIn,
-          centerX: (rx + rw / 2) / current.pxPerIn,
-          centerY: (ry + rh / 2) / current.pxPerIn,
+          minX: rx / BASE_PX_PER_IN,
+          minY: ry / BASE_PX_PER_IN,
+          maxX: (rx + rw) / BASE_PX_PER_IN,
+          maxY: (ry + rh) / BASE_PX_PER_IN,
+          width: rw / BASE_PX_PER_IN,
+          height: rh / BASE_PX_PER_IN,
+          centerX: (rx + rw / 2) / BASE_PX_PER_IN,
+          centerY: (ry + rh / 2) / BASE_PX_PER_IN,
         };
 
         const hits = useShearStore
@@ -504,7 +514,7 @@ export const CuttingMat: React.FC = () => {
       startClientY: e.clientY,
       matLeftPx: rect.left,
       matTopPx: rect.top,
-      pxPerIn,
+      pxPerIn: screenPxPerIn,
       additive: e.shiftKey,
       initialSelection: selectedIds,
     });
@@ -545,7 +555,7 @@ export const CuttingMat: React.FC = () => {
       startClientX: e.clientX,
       startClientY: e.clientY,
       origins: movable.map((item) => ({ id: item.id, x: item.x, y: item.y })),
-      pxPerIn,
+      pxPerIn: screenPxPerIn,
     });
   };
 
@@ -569,7 +579,7 @@ export const CuttingMat: React.FC = () => {
       originH: obj.height,
       originPathData: obj.pathData,
       aspectRatio: obj.height > 0 ? obj.width / obj.height : 1,
-      pxPerIn,
+      pxPerIn: screenPxPerIn,
     });
   };
 
@@ -660,14 +670,30 @@ export const CuttingMat: React.FC = () => {
         isDark ? 'bg-neutral-950' : 'bg-neutral-200'
       } ${isSpaceHeld ? 'cursor-grab active:cursor-grabbing' : ''}`}
     >
-      {/* Pan / Artboard Transform Container */}
+      {/* Pan / Zoom Artboard Transform Container */}
       <div
+        data-testid="mat-wrapper"
         className="relative select-none"
         style={{
-          transform: `translate(${viewport.panX}px, ${viewport.panY}px)`,
+          transform: `translate(${viewport.panX}px, ${viewport.panY}px) scale(${viewport.zoom})`,
+          transformOrigin: 'center center',
         }}
         onClick={(e) => e.stopPropagation()}
       >
+        {/* Mat Label & Physical Dimensions Bar */}
+        <div
+          className={`px-2 py-1 mb-1 flex items-center justify-between text-[11px] font-semibold rounded border ${
+            isDark
+              ? 'bg-neutral-900/90 border-neutral-800 text-neutral-300'
+              : 'bg-white/90 border-neutral-300 text-neutral-700'
+          }`}
+        >
+          <span>{mat.label}</span>
+          <span data-testid="mat-dimensions" className="font-mono">
+            {dimensionsLabel}
+          </span>
+        </div>
+
         {/* Corner unit badge + Top Ruler */}
         <div className="flex items-end">
           <div

@@ -33,9 +33,10 @@ import {
   type ThemeMode,
 } from './types/shear';
 import {
+  convertUnit,
   createShapeObject,
   createTextObject,
-  inToMm,
+  formatDimension,
   type BasicShapeKind,
 } from './geometry';
 import { CuttingMat } from './components/CuttingMat';
@@ -48,6 +49,20 @@ import {
   ProjectsModal,
   saveProject,
 } from './storage';
+
+const MIN_ZOOM = 0.25;
+const MAX_ZOOM = 4;
+const ZOOM_STEP = 0.1;
+
+const clampZoom = (zoom: number): number =>
+  Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(zoom * 100) / 100));
+
+const formatMatDimension = (valueIn: number, unit: Unit): string => {
+  const converted = convertUnit(valueIn, 'in', unit);
+  return unit === 'mm'
+    ? formatDimension(converted, 'mm', 1)
+    : formatDimension(converted, 'in', Number.isInteger(converted) ? 0 : 1);
+};
 
 export const App: React.FC = () => {
   const project = useShearStore((state) => state.project);
@@ -68,6 +83,12 @@ export const App: React.FC = () => {
   const anyModalOpen =
     isImportOpen || isTraceOpen || isExportOpen || isProjectsOpen;
 
+  // Sync theme onto document.documentElement so :root[data-theme='light'] applies
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+  }, [theme]);
+
   // Debounced local-first auto-save to IndexedDB once a project has layers
   useEffect(() => {
     if (!isIndexedDbAvailable() || project.objects.length === 0) return;
@@ -81,6 +102,7 @@ export const App: React.FC = () => {
 
   const mat = MAT_PRESETS[project.matPreset];
   const isDark = theme === 'dark';
+  const formattedMatDimensions = `${formatMatDimension(mat.widthIn, project.unit)} × ${formatMatDimension(mat.heightIn, project.unit)}`;
 
   // Photoshop-style keyboard shortcuts (ignored when typing in inputs)
   useEffect(() => {
@@ -190,11 +212,6 @@ export const App: React.FC = () => {
   const toolBtnClass = isDark
     ? 'hover:bg-neutral-800 text-neutral-300 hover:text-white'
     : 'hover:bg-neutral-100 text-neutral-700 hover:text-black';
-
-  const formattedDims =
-    project.unit === 'mm'
-      ? `${inToMm(mat.widthIn).toFixed(0)} × ${inToMm(mat.heightIn).toFixed(0)} mm`
-      : `${mat.widthIn}" × ${mat.heightIn}"`;
 
   return (
     <div
@@ -480,7 +497,7 @@ export const App: React.FC = () => {
         </aside>
 
         {/* Center Interactive Cutting Mat Canvas */}
-        <CuttingMat />
+        <CuttingMat formattedMatDimensions={formattedMatDimensions} />
 
         {/* Right Properties, Align & Layers Inspector */}
         <StudioInspector />
@@ -496,7 +513,9 @@ export const App: React.FC = () => {
       >
         <div className="flex items-center space-x-4">
           <span>Preset: {mat.label}</span>
-          <span>Dimensions: {formattedDims}</span>
+          <span data-testid="status-dimensions">
+            Dimensions: {formattedMatDimensions}
+          </span>
           <span>Objects: {project.objects.length}</span>
           {selectedIds.length > 0 && (
             <span className="text-emerald-400">
@@ -513,13 +532,14 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={() =>
-                setViewport({
-                  zoom: Math.max(0.25, Math.round((viewport.zoom - 0.1) * 100) / 100),
-                })
+                setViewport({ zoom: clampZoom(viewport.zoom - ZOOM_STEP) })
               }
+              disabled={viewport.zoom <= MIN_ZOOM}
               title="Zoom Out"
               aria-label="Zoom Out"
-              className="hover:text-emerald-400"
+              className={`disabled:opacity-40 disabled:cursor-not-allowed ${
+                isDark ? 'hover:text-white' : 'hover:text-neutral-900'
+              }`}
             >
               <ZoomOut className="w-3.5 h-3.5" />
             </button>
@@ -529,13 +549,14 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={() =>
-                setViewport({
-                  zoom: Math.min(4, Math.round((viewport.zoom + 0.1) * 100) / 100),
-                })
+                setViewport({ zoom: clampZoom(viewport.zoom + ZOOM_STEP) })
               }
+              disabled={viewport.zoom >= MAX_ZOOM}
               title="Zoom In"
               aria-label="Zoom In"
-              className="hover:text-emerald-400"
+              className={`disabled:opacity-40 disabled:cursor-not-allowed ${
+                isDark ? 'hover:text-white' : 'hover:text-neutral-900'
+              }`}
             >
               <ZoomIn className="w-3.5 h-3.5" />
             </button>
@@ -544,7 +565,7 @@ export const App: React.FC = () => {
               onClick={() => setViewport({ zoom: 1, panX: 0, panY: 0 })}
               title="Reset View"
               aria-label="Reset View"
-              className="hover:text-emerald-400 ml-1"
+              className={`ml-1 ${isDark ? 'hover:text-white' : 'hover:text-neutral-900'}`}
             >
               <Maximize2 className="w-3 h-3" />
             </button>
