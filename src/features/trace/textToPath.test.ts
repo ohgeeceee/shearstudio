@@ -5,21 +5,33 @@ import { createShapeObject, createTextObject } from '../../geometry';
 
 describe('convertTextObjectToPath', () => {
   it('throws an error if object is not an editable text object', () => {
-    const rect = createShapeObject('rect', 0, '12x12');
+    const rect: ShearObject = {
+      ...createShapeObject('rect', 0, '12x12'),
+      id: 'rect-id',
+      zIndex: 0,
+    };
     expect(() => convertTextObjectToPath(rect)).toThrow(
       'Selected layer is not an editable text object.',
     );
   });
 
   it('throws an error if text layer text is empty or only whitespace', () => {
-    const textObj = createTextObject('   ', 0, '12x12');
+    const textObj: ShearObject = {
+      ...createTextObject('   ', 0, '12x12'),
+      id: 'text-id',
+      zIndex: 0,
+    };
     expect(() => convertTextObjectToPath(textObj)).toThrow(
       'Text layer is empty.',
     );
   });
 
   it('converts a valid text object into a path object when canvas 2D is available', () => {
-    const textObj = createTextObject('HELLO', 0, '12x12');
+    const textObj: ShearObject = {
+      ...createTextObject('HELLO', 0, '12x12'),
+      id: 'text-id',
+      zIndex: 0,
+    };
 
     // Mock HTMLCanvasElement.prototype.getContext to simulate a 2D rendering context
     const origGetContext = HTMLCanvasElement.prototype.getContext;
@@ -65,7 +77,11 @@ describe('convertTextObjectToPath', () => {
   });
 
   it('throws an error if canvas 2D context is unavailable', () => {
-    const textObj = createTextObject('TEST', 0, '12x12');
+    const textObj: ShearObject = {
+      ...createTextObject('TEST', 0, '12x12'),
+      id: 'text-id',
+      zIndex: 0,
+    };
     const origGetContext = HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext = vi.fn().mockReturnValue(null) as any;
 
