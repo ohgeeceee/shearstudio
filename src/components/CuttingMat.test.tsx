@@ -80,7 +80,7 @@ describe('CuttingMat Component', () => {
       root?.render(<CuttingMat />);
     });
 
-    let gridSvg = container.querySelector('svg[aria-hidden="true"]');
+    const gridSvg = container.querySelector('svg[aria-hidden="true"]');
     expect(gridSvg).not.toBeNull();
 
     await act(async () => {

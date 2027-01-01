@@ -33,8 +33,6 @@ describe('convertTextObjectToPath', () => {
       zIndex: 0,
     };
 
-    // Mock HTMLCanvasElement.prototype.getContext to simulate a 2D rendering context
-    const origGetContext = HTMLCanvasElement.prototype.getContext;
     const mockImageData = {
       width: 100,
       height: 40,
@@ -61,7 +59,9 @@ describe('convertTextObjectToPath', () => {
       textAlign: '',
     };
 
-    HTMLCanvasElement.prototype.getContext = vi.fn().mockReturnValue(mockCtx) as any;
+    const spy = vi
+      .spyOn(HTMLCanvasElement.prototype, 'getContext')
+      .mockReturnValue(mockCtx as unknown as CanvasRenderingContext2D);
 
     try {
       const converted = convertTextObjectToPath(textObj);
@@ -72,7 +72,7 @@ describe('convertTextObjectToPath', () => {
       expect(converted.width).toBeGreaterThan(0);
       expect(converted.height).toBeGreaterThan(0);
     } finally {
-      HTMLCanvasElement.prototype.getContext = origGetContext;
+      spy.mockRestore();
     }
   });
 
@@ -82,15 +82,16 @@ describe('convertTextObjectToPath', () => {
       id: 'text-id',
       zIndex: 0,
     };
-    const origGetContext = HTMLCanvasElement.prototype.getContext;
-    HTMLCanvasElement.prototype.getContext = vi.fn().mockReturnValue(null) as any;
+    const spy = vi
+      .spyOn(HTMLCanvasElement.prototype, 'getContext')
+      .mockReturnValue(null);
 
     try {
       expect(() => convertTextObjectToPath(textObj)).toThrow(
         'Canvas 2D context is unavailable in this browser.',
       );
     } finally {
-      HTMLCanvasElement.prototype.getContext = origGetContext;
+      spy.mockRestore();
     }
   });
 });
