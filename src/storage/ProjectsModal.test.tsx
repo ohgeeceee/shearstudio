@@ -39,19 +39,17 @@ describe('ProjectsModal Component', () => {
     }
   });
 
-  it('renders modal title, active project details, and action buttons', async () => {
+  it('renders modal title, action buttons, and IndexedDB guidance', async () => {
     root = createRoot(container);
     await act(async () => {
       root?.render(<ProjectsModal isOpen onClose={() => {}} />);
     });
 
-    expect(container.textContent).toContain('Project Library & Backups');
-    expect(container.textContent).toContain('Active Project:');
-    expect(container.textContent).toContain('Library Project');
+    expect(container.textContent).toContain('Local Projects & Backups');
     expect(container.textContent).toContain('New');
-    expect(container.textContent).toContain('Save');
-    expect(container.textContent).toContain('Export .shear.json');
-    expect(container.textContent).toContain('Import File');
+    expect(container.textContent).toContain('Save Current');
+    expect(container.textContent).toContain('Export Backup');
+    expect(container.textContent).toContain('Import .shear.json');
   });
 
   it('supports creating a new empty project via New button', async () => {
@@ -69,7 +67,7 @@ describe('ProjectsModal Component', () => {
     });
 
     const newBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('New'),
+      b.textContent?.trim() === 'New',
     ) as HTMLButtonElement;
     expect(newBtn).toBeDefined();
 

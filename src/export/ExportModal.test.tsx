@@ -56,8 +56,8 @@ describe('ExportModal Component', () => {
     });
 
     expect(container.textContent).toContain('Export Cut File');
-    expect(container.textContent).toContain('SVG Cut Path (1:1)');
-    expect(container.textContent).toContain('GRBL G-code (.gcode)');
+    expect(container.textContent).toContain('1:1 Cut SVG');
+    expect(container.textContent).toContain('G-code (GRBL / Plotter)');
 
     // SVG preview shows generated markup
     const pre = container.querySelector('pre');
@@ -80,9 +80,9 @@ describe('ExportModal Component', () => {
       gcodeTab.click();
     });
 
-    expect(container.textContent).toContain('Feed Rate (mm/min)');
-    expect(container.textContent).toContain('Travel Rate (mm/min)');
-    expect(container.textContent).toContain('Pen / Blade Down Command');
+    expect(container.textContent).toContain('Feed (mm/min)');
+    expect(container.textContent).toContain('Travel (mm/min)');
+    expect(container.textContent).toContain('Pen Down Cmd');
 
     const pre = container.querySelector('pre');
     expect(pre?.textContent).toContain('G21'); // mm mode
@@ -99,7 +99,7 @@ describe('ExportModal Component', () => {
       container.querySelectorAll('input[type="checkbox"]'),
     ).find((input) => {
       const label = input.closest('label');
-      return label?.textContent?.includes('Weeding Box');
+      return label?.textContent?.toLowerCase().includes('weeding box');
     }) as HTMLInputElement;
 
     expect(weedingCheckbox).toBeDefined();
